@@ -1,0 +1,613 @@
+@page "/infrastructure-vault"
+@attribute [Authorize(Policy = AppPermissions.ViewVault)]
+@implements IAsyncDisposable
+@inject IVaultService VaultService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+
+<PageTitle>مدیریت رمزهای عبور و خزانه زیرساخت</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <h4 class="fw-bold mb-1"><span class="text-muted fw-light">مرکز داده /</span> خزانه امن رمزهای عبور زیرساخت</h4>
+            <p class="text-muted small mb-0">رمزنگاری AES-256-GCM با کلید نسخه‌دار، اتصال رمز به شناسه رکورد (AAD) و ثبت کامل مشاهده/کپی</p>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            @if (_unlocked)
+            {
+                <span class="badge bg-label-success px-3 py-2"><i class="ti ti-lock-open me-1"></i>باز تا @_remainingSeconds ثانیه دیگر</span>
+                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="LockNowAsync"><i class="ti ti-lock me-1"></i>قفل فوری</button>
+            }
+            else
+            {
+                <button type="button" class="btn btn-sm btn-warning fw-bold" @onclick="OpenUnlockModal"><i class="ti ti-lock me-1"></i>قفل‌گشایی خزانه (احراز هویت مجدد)</button>
+            }
+            <AuthorizeView Policy="@AppPermissions.ManageVault">
+                <button type="button" class="btn btn-sm btn-primary fw-bold px-3 shadow-xs" @onclick="() => OpenEditor(null)">
+                    <i class="ti ti-plus me-1"></i>ثبت رمز جدید
+                </button>
+            </AuthorizeView>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small shadow-xs" role="alert">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    @if (!_unlocked)
+    {
+        <div class="alert alert-warning border-0 shadow-xs rounded-3 d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="small">
+                <i class="ti ti-shield-lock fs-5 me-2 align-middle"></i>
+                برای نمایش یا کپی رمزهای عبور، ابتدا باید <strong>کلمه عبور حساب خودتان</strong> را مجدداً وارد کنید. نشست باز خزانه حداکثر <strong>۵ دقیقه</strong> معتبر است.
+            </div>
+            <button type="button" class="btn btn-sm btn-dark" @onclick="OpenUnlockModal">احراز هویت مجدد</button>
+        </div>
+    }
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header border-bottom py-3">
+            <div class="row g-2 align-items-center">
+                <div class="col-12 col-md-5">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input type="text" class="form-control" placeholder="جستجوی عنوان، IP، نام کاربری یا موقعیت..."
+                               @bind="_search" @bind:event="oninput" @onkeydown="@(e => e.Key == "Enter" ? LoadAsync() : Task.CompletedTask)" />
+                    </div>
+                </div>
+                <div class="col-8 col-md-4">
+                    <select class="form-select form-select-sm" @bind="_category" @bind:after="LoadAsync">
+                        <option value="All">همه دسته‌ها</option>
+                        @foreach (var c in Categories)
+                        {
+                            <option value="@c.Key">@c.Value</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-4 col-md-3 text-end">
+                    <button type="button" class="btn btn-sm btn-primary w-100" @onclick="LoadAsync">جستجو</button>
+                </div>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small">
+                <thead class="table-light text-nowrap">
+                    <tr>
+                        <th style="min-width: 210px;">دستگاه / سرویس</th>
+                        <th style="min-width: 165px;">آدرس IP / میزبان</th>
+                        <th style="min-width: 120px;">نام کاربری</th>
+                        <th style="min-width: 250px;">کلمه عبور ممتاز</th>
+                        <th style="min-width: 175px;" class="text-center">اتصال و عملیات</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_loading)
+                    {
+                        <tr><td colspan="5" class="text-center py-5 text-muted"><span class="spinner-border spinner-border-sm me-2"></span>در حال بارگذاری...</td></tr>
+                    }
+                    else if (_items.Count == 0)
+                    {
+                        <tr><td colspan="5" class="text-center py-5 text-muted"><i class="ti ti-key-off fs-1 d-block mb-2 opacity-50"></i>هیچ رکوردی یافت نشد.</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var item in PagedItems)
+                        {
+                            var revealed = _revealed.TryGetValue(item.Id, out var rev) ? rev : null;
+                            <tr>
+                                <td>
+                                    <div class="fw-bold text-dark">@item.Title</div>
+                                    <div class="d-flex align-items-center gap-1 mt-1">
+                                        <span class="badge bg-label-primary">@CategoryTitle(item.Category)</span>
+                                        @if (!string.IsNullOrWhiteSpace(item.Location))
+                                        {
+                                            <small class="text-muted text-truncate" style="max-width: 130px;" title="@item.Location">@item.Location</small>
+                                        }
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="font-monospace ltr text-end fw-semibold">@item.HostOrIp@(item.Port.HasValue ? $":{item.Port}" : "")</div>
+                                    <small class="badge bg-label-secondary">@item.Protocol</small>
+                                </td>
+                                <td><span class="font-monospace ltr d-inline-block">@item.Username</span></td>
+                                <td>
+                                    @if (item.IsAged)
+                                    {
+                                        var days = (int)(DateTime.UtcNow - item.LastPasswordChangedAtUtc).TotalDays;
+                                        <div class="text-warning small mb-1" style="font-size: 0.7rem;">
+                                            <i class="ti ti-clock-exclamation me-1"></i>رمز تغییر نکرده (@days روز)
+                                        </div>
+                                    }
+                                    <div class="d-flex align-items-center gap-2">
+                                        @if (revealed is not null)
+                                        {
+                                            <code class="text-danger fw-bold user-select-all px-2 py-1 bg-label-danger rounded" style="font-size: 0.85rem;">@revealed.Value</code>
+                                            <span class="badge bg-danger" style="font-size: 0.66rem;">@revealed.SecondsLeft ثانیه</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted letter-spacing-2" style="letter-spacing: 3px;">••••••••••••</span>
+                                        }
+                                        <div class="ms-auto d-flex gap-1">
+                                            <button type="button" class="btn btn-xs btn-icon btn-label-secondary" title="نمایش موقت ۱۰ ثانیه‌ای" disabled="@_busy" @onclick="() => RevealAsync(item.Id)">
+                                                <i class="ti @(revealed is not null ? "ti-eye-off" : "ti-eye")"></i>
+                                            </button>
+                                            <button type="button" class="btn btn-xs btn-icon @(_copiedId == item.Id ? "btn-success" : "btn-label-primary")" title="کپی امن در کلیپ‌بورد (پاک‌سازی خودکار پس از ۲۵ ثانیه)" disabled="@_busy" @onclick="() => CopyAsync(item.Id)">
+                                                <i class="ti @(_copiedId == item.Id ? "ti-check" : "ti-copy")"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    @if (_copiedId == item.Id)
+                                    {
+                                        <div class="text-success mt-1" style="font-size: 0.68rem;">کپی شد! (پاک‌سازی خودکار پس از ۲۵ ثانیه)</div>
+                                    }
+                                </td>
+                                <td class="text-center">
+                                    <div class="d-inline-flex gap-1">
+                                        @if (!string.IsNullOrWhiteSpace(item.HostOrIp) && (item.Protocol?.Equals("HTTPS", StringComparison.OrdinalIgnoreCase) == true || item.Port is 443 or 4444 or 80))
+                                        {
+                                            var portPart = item.Port.HasValue && item.Port != 443 ? $":{item.Port}" : "";
+                                            <a href="@($"https://{item.HostOrIp}{portPart}")" target="_blank" rel="noopener noreferrer" class="btn btn-xs btn-label-info" title="باز کردن کنسول وب"><i class="ti ti-external-link me-1"></i>کنسول وب</a>
+                                        }
+                                        <button type="button" class="btn btn-xs btn-label-dark" title="کپی آدرس اتصال" @onclick="() => CopyHostAsync(item)"><i class="ti ti-link"></i></button>
+                                        <AuthorizeView Policy="@AppPermissions.ManageVault">
+                                            <button type="button" class="btn btn-xs btn-label-primary" title="ویرایش اطلاعات" @onclick="() => OpenEditor(item)"><i class="ti ti-edit"></i></button>
+                                            <button type="button" class="btn btn-xs btn-label-danger" title="حذف" @onclick="() => _deleteTarget = item"><i class="ti ti-trash"></i></button>
+                                        </AuthorizeView>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Pagination Page="_page" PageSize="_pageSize" TotalCount="_items.Count" OnPageChanged="p => _page = p" />
+    </div>
+
+    <!-- Recent vault access audit -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header border-bottom py-3">
+            <h5 class="mb-0 fw-bold"><i class="ti ti-shield-eye text-primary me-1"></i>آخرین دسترسی‌ها به خزانه رمزها</h5>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm table-hover mb-0 small">
+                <thead class="table-light">
+                    <tr>
+                        <th>تاریخ و ساعت</th>
+                        <th>کاربر و نوع عملیات</th>
+                        <th>آدرس IP مشاهده‌کننده</th>
+                        <th>تجهیز / شناسه اکانت</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var log in _logs)
+                    {
+                        <tr>
+                            <td class="text-nowrap">@log.TimestampUtc.ToPersianDateTime()</td>
+                            <td>
+                                <strong>@log.Username</strong>
+                                <span class="badge @VaultActionBadge(log.Action) ms-1">@VaultActionTitle(log.Action)</span>
+                            </td>
+                            <td class="font-monospace ltr text-end">@(log.IpAddress ?? "-")</td>
+                            <td>@log.CredentialTitle</td>
+                        </tr>
+                    }
+                    @if (_logs.Count == 0)
+                    {
+                        <tr><td colspan="4" class="text-center text-muted py-4">تاکنون دسترسی ثبت نشده است.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@* Re-auth modal *@
+@if (_showUnlock)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseUnlockModal"></div>
+    <div class="shenasname-modal" @onclick="CloseUnlockModal">
+        <div class="modal-dialog modal-dialog-centered modal-sm" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold"><i class="ti ti-shield-lock text-warning me-1"></i>احراز هویت مجدد خزانه</h5>
+                    <button type="button" class="btn-close" @onclick="CloseUnlockModal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small">برای ادامه، کلمه عبور حساب کاربری فعلی خود (<strong class="ltr">@_currentLogin</strong>) را وارد کنید:</p>
+                    @if (!string.IsNullOrEmpty(_unlockError))
+                    {
+                        <div class="alert alert-danger py-2 small">@_unlockError</div>
+                    }
+                    <input type="password" class="form-control ltr" placeholder="کلمه عبور شما" autocomplete="current-password"
+                           @bind="_unlockPassword" @onkeydown="@(e => e.Key == "Enter" ? UnlockAsync() : Task.CompletedTask)" disabled="@_busy" />
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseUnlockModal">انصراف</button>
+                    <button type="button" class="btn btn-primary" disabled="@(_busy || string.IsNullOrEmpty(_unlockPassword))" @onclick="UnlockAsync">
+                        @if (_busy) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        تایید و قفل‌گشایی (۵ دقیقه)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Create/Edit modal *@
+@if (_editing is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseEditor"></div>
+    <div class="shenasname-modal" @onclick="CloseEditor">
+        <div class="modal-dialog modal-dialog-centered modal-lg" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold">@(_editing.Id.HasValue ? $"ویرایش مشخصات: {_editing.Title}" : "ثبت تجهیز، سرور ESXi یا بانک اطلاعاتی جدید")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseEditor"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-12 col-md-6">
+                            <label class="form-label small fw-bold">عنوان تجهیز / سرویس <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" maxlength="200" @bind="_editing.Title" placeholder="مثال: سرور مجازی‌ساز ESXi-02" />
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label small fw-bold">نوع تجهیز / سرویس</label>
+                            <select class="form-select" @bind="_editing.Category">
+                                @foreach (var c in Categories)
+                                {
+                                    <option value="@c.Key">@c.Value</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-5">
+                            <label class="form-label small fw-bold">آدرس IP / نام هاست</label>
+                            <input type="text" class="form-control ltr" maxlength="253" @bind="_editing.HostOrIp" placeholder="170.10.10.2" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small fw-bold">پورت</label>
+                            <input type="number" class="form-control ltr" min="1" max="65535" @bind="_editing.Port" />
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small fw-bold">پروتکل اتصال</label>
+                            <select class="form-select" @bind="_editing.Protocol">
+                                <option value="HTTPS">HTTPS</option><option value="SSH">SSH</option><option value="RDP">RDP</option>
+                                <option value="SQL">SQL</option><option value="WinRM">WinRM</option><option value="IPMI">IPMI</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-5">
+                            <label class="form-label small fw-bold">نام کاربری <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control ltr" maxlength="160" @bind="_editing.Username" />
+                        </div>
+                        <div class="col-12 col-md-7">
+                            <label class="form-label small fw-bold">
+                                @(_editing.Id.HasValue ? "کلمه عبور جدید (خالی بگذارید تا تغییر نکند)" : "کلمه عبور")
+                                @if (!_editing.Id.HasValue) { <span class="text-danger">*</span> }
+                            </label>
+                            <div class="input-group">
+                                <input type="text" class="form-control ltr font-monospace" maxlength="256" @bind="_editing.NewPlaintextPassword" autocomplete="new-password" />
+                                <button type="button" class="btn btn-outline-secondary" title="تولید رمز قوی تصادفی" @onclick="GenerateStrongPassword"><i class="ti ti-dice-5"></i></button>
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-bold">موقعیت فیزیکی / رک / میزبان ESXi</label>
+                            <input type="text" class="form-control" maxlength="200" @bind="_editing.Location" placeholder="اتاق سرور مرکزی — رک ۱" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-bold">یادداشت‌ها</label>
+                            <textarea class="form-control" rows="2" maxlength="1000" @bind="_editing.Notes"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseEditor">انصراف</button>
+                    <button type="button" class="btn btn-primary px-4" disabled="@_busy" @onclick="SaveAsync"><i class="ti ti-device-floppy me-1"></i>ذخیره رمزنگاری‌شده</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Delete modal *@
+@if (_deleteTarget is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _deleteTarget = null"></div>
+    <div class="shenasname-modal" @onclick="() => _deleteTarget = null">
+        <div class="modal-dialog modal-dialog-centered modal-sm" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4 text-center p-4" dir="rtl">
+                <i class="ti ti-trash-x text-danger fs-1 mb-2"></i>
+                <h5 class="fw-bold">حذف رکورد خزانه؟</h5>
+                <p class="text-muted small">رکورد «<strong>@_deleteTarget.Title</strong>» به‌طور کامل حذف می‌شود.</p>
+                <div class="d-flex justify-content-center gap-2 mt-3">
+                    <button type="button" class="btn btn-label-secondary" @onclick="() => _deleteTarget = null">انصراف</button>
+                    <button type="button" class="btn btn-danger" disabled="@_busy" @onclick="ConfirmDeleteAsync">حذف شود</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record RevealedSecret(string Value, DateTime ExpiresAtUtc)
+    {
+        public int SecondsLeft => Math.Max(0, (int)Math.Ceiling((ExpiresAtUtc - DateTime.UtcNow).TotalSeconds));
+    }
+
+    private static readonly (string Key, string Value)[] Categories =
+    [
+        ("Hypervisor", "میزبان مجازی‌سازی ESXi"), ("Server", "سرور فیزیکی / مجازی"), ("Database", "بانک اطلاعاتی (SQL)"),
+        ("iLO", "مدیریت خارج از باند iLO / iDRAC"), ("Network", "روتر / سوئیچ شبکه"), ("Firewall", "فایروال / امنیت"),
+        ("CCTV", "دوربین / NVR"), ("Panel", "پنل مدیریتی / سرویس وب"), ("Other", "سایر تجهیزات")
+    ];
+
+    private IReadOnlyList<VaultCredentialView> _items = [];
+    private IReadOnlyList<CredentialAuditLog> _logs = [];
+    private readonly Dictionary<int, RevealedSecret> _revealed = new();
+    private bool _loading = true;
+    private bool _busy;
+    private bool _unlocked;
+    private int _remainingSeconds;
+    private string? _search;
+    private string _category = "All";
+    private int _page = 1;
+    private readonly int _pageSize = 10;
+    private string? _message;
+    private bool _isError;
+    private int? _copiedId;
+    private string? _currentLogin;
+
+    private bool _showUnlock;
+    private string? _unlockPassword;
+    private string? _unlockError;
+
+    private VaultSaveRequest? _editing;
+    private VaultCredentialView? _deleteTarget;
+
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _timerTask;
+
+    private IEnumerable<VaultCredentialView> PagedItems => _items.Skip((_page - 1) * _pageSize).Take(_pageSize);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await CurrentUser.GetUserAsync();
+        _currentLogin = user.FindFirst("shenasname:username")?.Value ?? user.Identity?.Name;
+        await RefreshUnlockStateAsync();
+        await LoadAsync();
+        _timerTask = CountdownLoopAsync();
+    }
+
+    private async Task CountdownLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await InvokeAsync(() =>
+                {
+                    var expired = _revealed.Where(kv => kv.Value.ExpiresAtUtc <= DateTime.UtcNow).Select(kv => kv.Key).ToList();
+                    foreach (var k in expired) _revealed.Remove(k);
+                    if (_unlocked)
+                    {
+                        _remainingSeconds = Math.Max(0, _remainingSeconds - 1);
+                        if (_remainingSeconds == 0)
+                        {
+                            _unlocked = false;
+                            _revealed.Clear();
+                        }
+                    }
+                    if (expired.Count > 0 || _unlocked) StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task RefreshUnlockStateAsync()
+    {
+        _unlocked = await VaultService.IsUnlockedAsync();
+        _remainingSeconds = _unlocked ? await VaultService.RemainingUnlockSecondsAsync() : 0;
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _items = await VaultService.ListAsync(_search, _category);
+        _logs = await VaultService.RecentAccessLogsAsync(12);
+        _page = 1;
+        _loading = false;
+    }
+
+    private void OpenUnlockModal() { _unlockPassword = null; _unlockError = null; _showUnlock = true; }
+    private void CloseUnlockModal() { _showUnlock = false; _unlockPassword = null; }
+
+    private async Task UnlockAsync()
+    {
+        if (string.IsNullOrEmpty(_unlockPassword)) return;
+        _busy = true;
+        _unlockError = null;
+        try
+        {
+            var (ok, err) = await VaultService.UnlockWithReAuthAsync(_unlockPassword);
+            if (ok)
+            {
+                CloseUnlockModal();
+                await RefreshUnlockStateAsync();
+                Notify("خزانه برای ۵ دقیقه باز شد.", false);
+                await LoadAsync();
+            }
+            else
+            {
+                _unlockError = err;
+                await LoadAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+            _unlockPassword = null;
+        }
+    }
+
+    private async Task LockNowAsync()
+    {
+        await VaultService.LockAsync();
+        _revealed.Clear();
+        _unlocked = false;
+        _remainingSeconds = 0;
+        Notify("خزانه قفل شد و تمام رمزهای نمایش‌داده‌شده از حافظه پاک شدند.", false);
+    }
+
+    private async Task RevealAsync(int id)
+    {
+        if (_revealed.ContainsKey(id)) { _revealed.Remove(id); return; }
+        if (!_unlocked) { OpenUnlockModal(); return; }
+        _busy = true;
+        try
+        {
+            var res = await VaultService.RevealAsync(id, isCopy: false);
+            if (res.Success && res.Plaintext is not null)
+            {
+                _revealed[id] = new RevealedSecret(res.Plaintext, DateTime.UtcNow.AddSeconds(10));
+                _logs = await VaultService.RecentAccessLogsAsync(12);
+            }
+            else
+            {
+                Notify(res.Error ?? "نمایش رمز ممکن نشد.", true);
+                await RefreshUnlockStateAsync();
+            }
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task CopyAsync(int id)
+    {
+        if (!_unlocked) { OpenUnlockModal(); return; }
+        _busy = true;
+        try
+        {
+            var res = await VaultService.RevealAsync(id, isCopy: true);
+            if (res.Success && res.Plaintext is not null)
+            {
+                var copied = await JS.InvokeAsync<bool>("shenasnameCopySecure", res.Plaintext, 25);
+                if (copied)
+                {
+                    _copiedId = id;
+                    Notify("رمز در کلیپ‌بورد کپی شد و پس از ۲۵ ثانیه به‌طور خودکار پاک می‌شود.", false);
+                    _ = Task.Delay(TimeSpan.FromSeconds(4)).ContinueWith(_ => InvokeAsync(() => { if (_copiedId == id) { _copiedId = null; StateHasChanged(); } }));
+                }
+                else Notify("دسترسی مرورگر به کلیپ‌بورد ممکن نشد (نیازمند HTTPS یا مجوز کلیپ‌بورد).", true);
+                _logs = await VaultService.RecentAccessLogsAsync(12);
+            }
+            else
+            {
+                Notify(res.Error ?? "کپی ممکن نشد.", true);
+                await RefreshUnlockStateAsync();
+            }
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task CopyHostAsync(VaultCredentialView item)
+    {
+        var host = item.Port.HasValue ? $"{item.HostOrIp}:{item.Port}" : item.HostOrIp ?? "";
+        await JS.InvokeAsync<bool>("shenasnameCopySecure", host, 0);
+        Notify("آدرس اتصال کپی شد.", false);
+    }
+
+    private void OpenEditor(VaultCredentialView? item)
+    {
+        _editing = item is null
+            ? new VaultSaveRequest { Port = 443, Protocol = "HTTPS" }
+            : new VaultSaveRequest
+            {
+                Id = item.Id, Title = item.Title, Category = item.Category, HostOrIp = item.HostOrIp,
+                Port = item.Port, Protocol = item.Protocol ?? "HTTPS", Username = item.Username,
+                Location = item.Location, Notes = item.Notes
+            };
+    }
+
+    private void CloseEditor() => _editing = null;
+
+    private void GenerateStrongPassword()
+    {
+        if (_editing is null) return;
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@#$%^&*-_+=";
+        var all = upper + lower + digits + symbols;
+        Span<char> buf = stackalloc char[20];
+        buf[0] = upper[System.Security.Cryptography.RandomNumberGenerator.GetInt32(upper.Length)];
+        buf[1] = lower[System.Security.Cryptography.RandomNumberGenerator.GetInt32(lower.Length)];
+        buf[2] = digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(digits.Length)];
+        buf[3] = symbols[System.Security.Cryptography.RandomNumberGenerator.GetInt32(symbols.Length)];
+        for (int i = 4; i < buf.Length; i++) buf[i] = all[System.Security.Cryptography.RandomNumberGenerator.GetInt32(all.Length)];
+        System.Security.Cryptography.RandomNumberGenerator.Shuffle(buf);
+        _editing.NewPlaintextPassword = new string(buf);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editing is null) return;
+        _busy = true;
+        try
+        {
+            await VaultService.SaveAsync(_editing);
+            CloseEditor();
+            Notify("رکورد با رمزنگاری AES-256-GCM ذخیره شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException)
+        {
+            Notify(ex.Message, true);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_deleteTarget is null) return;
+        _busy = true;
+        try
+        {
+            await VaultService.DeleteAsync(_deleteTarget.Id);
+            _revealed.Remove(_deleteTarget.Id);
+            _deleteTarget = null;
+            Notify("رکورد حذف شد.", false);
+            await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private void Notify(string msg, bool isError) { _message = msg; _isError = isError; }
+
+    private static string CategoryTitle(string c) => Categories.FirstOrDefault(x => x.Key == c).Value ?? c;
+    private static string VaultActionTitle(string a) => a switch
+    {
+        "Unlock" => "قفل‌گشایی", "View" => "مشاهده رمز", "Copy" => "کپی رمز",
+        "Create" => "ایجاد", "Update" => "ویرایش", "Delete" => "حذف", "UnlockFailed" => "تلاش ناموفق", _ => a
+    };
+    private static string VaultActionBadge(string a) => a switch
+    {
+        "Unlock" or "Create" => "bg-label-success",
+        "UnlockFailed" or "Delete" => "bg-label-danger",
+        "View" or "Copy" => "bg-label-warning",
+        _ => "bg-label-info"
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        _revealed.Clear();
+        await _cts.CancelAsync();
+        if (_timerTask is not null) { try { await _timerTask; } catch { } }
+        _cts.Dispose();
+    }
+}

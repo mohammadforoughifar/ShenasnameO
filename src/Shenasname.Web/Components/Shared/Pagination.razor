@@ -1,0 +1,58 @@
+@if (TotalPages > 1 || TotalCount > 0)
+{
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 px-3 py-3 border-top">
+        <div class="text-muted small">
+            نمایش <strong>@(TotalCount == 0 ? 0 : ((Page - 1) * PageSize) + 1)</strong> تا
+            <strong>@Math.Min(Page * PageSize, TotalCount)</strong> از مجموع
+            <strong>@TotalCount</strong> مورد (صفحه @Page از @TotalPages)
+        </div>
+        @if (TotalPages > 1)
+        {
+            <nav aria-label="صفحه‌بندی">
+                <ul class="pagination pagination-sm mb-0">
+                    <li class="page-item @(Page <= 1 ? "disabled" : "")">
+                        <button type="button" class="page-link" disabled="@(Page <= 1)" @onclick="() => GoTo(1)" title="صفحه اول"><i class="ti ti-chevrons-right"></i></button>
+                    </li>
+                    <li class="page-item @(Page <= 1 ? "disabled" : "")">
+                        <button type="button" class="page-link" disabled="@(Page <= 1)" @onclick="() => GoTo(Page - 1)">قبلی</button>
+                    </li>
+                    @foreach (var p in VisiblePages)
+                    {
+                        <li class="page-item @(p == Page ? "active" : "")">
+                            <button type="button" class="page-link" @onclick="() => GoTo(p)">@p</button>
+                        </li>
+                    }
+                    <li class="page-item @(Page >= TotalPages ? "disabled" : "")">
+                        <button type="button" class="page-link" disabled="@(Page >= TotalPages)" @onclick="() => GoTo(Page + 1)">بعدی</button>
+                    </li>
+                    <li class="page-item @(Page >= TotalPages ? "disabled" : "")">
+                        <button type="button" class="page-link" disabled="@(Page >= TotalPages)" @onclick="() => GoTo(TotalPages)" title="صفحه آخر"><i class="ti ti-chevrons-left"></i></button>
+                    </li>
+                </ul>
+            </nav>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int Page { get; set; } = 1;
+    [Parameter] public int PageSize { get; set; } = 10;
+    [Parameter] public int TotalCount { get; set; }
+    [Parameter] public EventCallback<int> OnPageChanged { get; set; }
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(TotalCount / (double)Math.Max(1, PageSize)));
+
+    private IEnumerable<int> VisiblePages
+    {
+        get
+        {
+            var start = Math.Max(1, Page - 2);
+            var end = Math.Min(TotalPages, start + 4);
+            start = Math.Max(1, end - 4);
+            for (int i = start; i <= end; i++) yield return i;
+        }
+    }
+
+    private Task GoTo(int p) =>
+        p < 1 || p > TotalPages || p == Page ? Task.CompletedTask : OnPageChanged.InvokeAsync(p);
+}

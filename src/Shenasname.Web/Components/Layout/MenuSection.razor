@@ -1,0 +1,27 @@
+@inject ICurrentUserContext CurrentUser
+
+@if (_visible)
+{
+    <li class="menu-header small text-uppercase"><span class="menu-header-text">@HeaderContent</span></li>
+    @ChildContent
+}
+
+@code {
+    [Parameter, EditorRequired] public string[] AnyOf { get; set; } = [];
+    [Parameter] public RenderFragment? HeaderContent { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private bool _visible;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        foreach (var key in AnyOf)
+        {
+            if (await CurrentUser.HasPermissionAsync(key))
+            {
+                _visible = true;
+                return;
+            }
+        }
+        _visible = false;
+    }
+}

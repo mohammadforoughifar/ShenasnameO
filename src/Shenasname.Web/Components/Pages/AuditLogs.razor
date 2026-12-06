@@ -1,0 +1,434 @@
+@page "/audit-logs"
+@attribute [Authorize(Policy = AppPermissions.ViewAuditLogs)]
+@using System.Text.Json
+@inject IAuditLogService AuditLogService
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>گزارش جامع وقایع و لاگ‌های سیستم</PageTitle>
+
+<div dir="rtl">
+    <h4 class="fw-bold py-3 mb-4">
+        <span class="text-muted fw-light">امنیت و ممیزی /</span> گزارش جامع وقایع و لاگ‌های سیستم (Audit Trail)
+    </h4>
+
+    <ul class="nav nav-pills mb-3 gap-1" role="tablist">
+        <li class="nav-item">
+            <button type="button" class="nav-link @(_tab == "changes" ? "active" : "")" @onclick='() => SwitchTabAsync("changes")'>
+                <i class="ti ti-history me-1"></i> ماشین زمان تغییرات داده‌ها (دستی)
+            </button>
+        </li>
+        <li class="nav-item">
+            <button type="button" class="nav-link @(_tab == "sessions" ? "active" : "")" @onclick='() => SwitchTabAsync("sessions")'>
+                <i class="ti ti-users me-1"></i> لاگ نشست‌ها و ورود کاربران
+            </button>
+        </li>
+        <li class="nav-item">
+            <button type="button" class="nav-link @(_tab == "purges" ? "active" : "")" @onclick='() => SwitchTabAsync("purges")'>
+                <i class="ti ti-shield-lock me-1"></i> تاریخچه پاک‌سازی‌ها (Purge Logs)
+            </button>
+        </li>
+    </ul>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+    }
+
+    @if (_tab == "sessions")
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-header border-bottom py-3 d-flex justify-content-between align-items-center">
+                <h5 class="mb-0 fw-bold">فیلتر و گزارش ورود و خروج‌ها</h5>
+                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadSessionsAsync"><i class="ti ti-refresh me-1"></i>بروزرسانی</button>
+            </div>
+            <div class="card-body">
+                <div class="row g-2 mb-3">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small">جستجو (کد پرسنلی / نام)</label>
+                        <input type="text" class="form-control form-control-sm" placeholder="کد پرسنلی یا نام..." @bind="_sessionSearch" @bind:event="oninput" />
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small">نوع رویداد</label>
+                        <select class="form-select form-select-sm" @bind="_sessionActionFilter">
+                            <option value="All">همه</option>
+                            <option value="Login">ورود موفق</option>
+                            <option value="LoginFailed">ورود ناموفق</option>
+                            <option value="Logout">خروج</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr><th>تاریخ و ساعت</th><th>نام کاربری</th><th>نام و نام خانوادگی</th><th>رویداد</th><th>آدرس IP</th><th>مرورگر / User-Agent</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var s in FilteredSessions)
+                            {
+                                <tr>
+                                    <td class="text-nowrap">@s.TimestampUtc.ToPersianDateTime()</td>
+                                    <td class="fw-bold ltr text-end">@s.Username</td>
+                                    <td>@s.FullName</td>
+                                    <td>
+                                        <span class="badge @(s.ActionType == "Login" ? "bg-label-success" : (s.ActionType == "LoginFailed" ? "bg-label-danger" : "bg-label-secondary"))">
+                                            @(s.ActionType == "Login" ? "ورود موفق" : (s.ActionType == "LoginFailed" ? "ورود ناموفق" : "خروج"))
+                                        </span>
+                                    </td>
+                                    <td class="font-monospace ltr text-end">@s.IpAddress</td>
+                                    <td class="text-muted text-truncate ltr" style="max-width: 260px;" title="@s.UserAgent">@s.UserAgent</td>
+                                </tr>
+                            }
+                            @if (FilteredSessions.Count == 0)
+                            {
+                                <tr><td colspan="6" class="text-center py-4 text-muted">هیچ رکوردی یافت نشد.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-header border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h5 class="mb-0 fw-bold @(_tab == "purges" ? "text-danger" : "")">
+                    @if (_tab == "purges")
+                    {
+                        <i class="ti ti-shield-lock me-2"></i><span>گزارش رسمی تاریخچه پاک‌سازی‌های سیستم (غیرقابل حذف)</span>
+                    }
+                    else
+                    {
+                        <span>رهگیری تغییرات دستی دیتابیس توسط کاربران (Forensic Logs)</span>
+                    }
+                </h5>
+                <AuthorizeView Policy="@AppPermissions.ManageAuditLogs">
+                    @if (_tab == "changes")
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => _showPurgeModal = true">
+                            <i class="ti ti-trash me-1"></i> پاک‌سازی تغییرات دستی قدیمی
+                        </button>
+                    }
+                </AuthorizeView>
+            </div>
+            <div class="card-body">
+                @if (_tab == "changes")
+                {
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-12 col-md-3">
+                            <label class="form-label small">نام جدول</label>
+                            <select class="form-select form-select-sm" @bind="_tableFilter">
+                                <option value="All">-- همه جدول‌ها --</option>
+                                <option value="Computers">Computers (کلاینت‌ها)</option>
+                                <option value="AppUsers">AppUsers (کاربران)</option>
+                                <option value="AppUserPermissions">AppUserPermissions (مجوزها)</option>
+                                <option value="VaultCredentials">VaultCredentials (خزانه)</option>
+                                <option value="HardwareAlerts">HardwareAlerts (هشدار سخت‌افزار)</option>
+                                <option value="ComputerAuditEntries">ComputerAuditEntries (سوابق سیستم)</option>
+                                <option value="LicenseItems">LicenseItems (لایسنس‌ها)</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <label class="form-label small">جستجوی کاربر</label>
+                            <input type="text" class="form-control form-control-sm" placeholder="نام کاربری..." @bind="_userFilter" />
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <label class="form-label small">نوع اکشن</label>
+                            <select class="form-select form-select-sm" @bind="_actionFilter">
+                                <option value="All">-- همه --</option>
+                                <option value="Added">افزودن (Added)</option>
+                                <option value="Modified">ویرایش (Modified)</option>
+                                <option value="Deleted">حذف (Deleted)</option>
+                                <option value="Purged">پاک‌سازی (Purged)</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <button type="button" class="btn btn-sm btn-primary w-100" @onclick="SearchChangesAsync"><i class="ti ti-search me-1"></i>جستجو</button>
+                        </div>
+                    </div>
+                }
+
+                @if (_loading)
+                {
+                    <div class="text-center py-5 text-muted"><span class="spinner-border text-primary"></span></div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle mb-0 small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>تاریخ و ساعت</th>
+                                    <th>کاربر مجری</th>
+                                    <th>IP</th>
+                                    @if (_tab == "changes") { <th>جدول</th><th>شناسه</th> }
+                                    <th>نوع عملیات</th>
+                                    <th class="text-center">مشاهده جزئیات</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if (_result is not null)
+                                {
+                                    @foreach (var log in _result.Items)
+                                    {
+                                        <tr>
+                                            <td class="text-nowrap">
+                                                <div>@log.TimestampUtc.ToPersianShortDateTime()</div>
+                                                <small class="text-muted">@log.TimestampUtc.ToRelativePersian()</small>
+                                            </td>
+                                            <td class="fw-bold">@log.Username</td>
+                                            <td class="font-monospace ltr text-end">@(log.IpAddress ?? "-")</td>
+                                            @if (_tab == "changes")
+                                            {
+                                                <td><code>@log.TableName</code></td>
+                                                <td class="ltr text-end">@log.RecordId</td>
+                                            }
+                                            <td>
+                                                @if (log.Action == "Purged")
+                                                {
+                                                    <span class="badge bg-danger">Purge / تخلیه</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="badge @ActionBadge(log.Action)">@ActionTitle(log.Action)</span>
+                                                }
+                                            </td>
+                                            <td class="text-center">
+                                                <button type="button" class="btn btn-xs btn-outline-primary" @onclick="() => OpenDiff(log)">
+                                                    <i class="ti ti-eye me-1"></i> @(_tab == "purges" ? "مشاهده جزئیات" : "مشاهده مقایسه")
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                                @if (_result is null || _result.Items.Count == 0)
+                                {
+                                    <tr><td colspan="@(_tab == "purges" ? 5 : 7)" class="text-center py-4 text-muted">@(_tab == "purges" ? "هنوز هیچ عملیات پاک‌سازی در سیستم ثبت نشده است." : "هیچ تغییری یافت نشد.")</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+            @if (_result is not null)
+            {
+                <Pagination Page="_result.Page" PageSize="_result.PageSize" TotalCount="_result.TotalCount" OnPageChanged="OnPageChangedAsync" />
+            }
+        </div>
+    }
+</div>
+
+@* JSON Diff Modal *@
+@if (_diffLog is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _diffLog = null"></div>
+    <div class="shenasname-modal" @onclick="() => _diffLog = null">
+        <div class="modal-dialog modal-dialog-centered modal-lg" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold"><i class="ti ti-file-diff text-primary me-2"></i>جزئیات رکورد (موضوع: @_diffLog.TableName #@_diffLog.RecordId)</h5>
+                    <button type="button" class="btn-close" @onclick="() => _diffLog = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="d-flex flex-wrap justify-content-between text-muted small mb-3">
+                        <span>مجری / ثبت‌کننده: <strong class="text-dark">@_diffLog.Username</strong></span>
+                        <span>زمان: <strong class="text-dark">@_diffLog.TimestampUtc.ToPersianDateTime()</strong></span>
+                        <span>عملیات: <span class="badge @ActionBadge(_diffLog.Action)">@ActionTitle(_diffLog.Action)</span></span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle small mb-0">
+                            <thead class="table-dark">
+                                <tr><th>مشخصه / فیلد</th><th>اطلاعات قبلی / بازه</th><th>وضعیت جدید</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in DiffRows(_diffLog))
+                                {
+                                    <tr class="@(row.Changed ? "table-warning" : "")">
+                                        <td class="fw-bold ltr text-end" style="width: 180px;">@row.Field</td>
+                                        <td class="ltr text-end text-break">@(row.OldVal ?? "—")</td>
+                                        <td class="ltr text-end text-break @(row.Changed ? "fw-bold" : "")">@(row.NewVal ?? "—")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-secondary" @onclick="() => _diffLog = null">بستن</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Purge confirmation *@
+@if (_showPurgeModal)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _showPurgeModal = false"></div>
+    <div class="shenasname-modal" @onclick="() => _showPurgeModal = false">
+        <div class="modal-dialog modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold text-danger"><i class="ti ti-trash me-2"></i>پاک‌سازی امنیتی لاگ‌های قدیمی</h5>
+                    <button type="button" class="btn-close" @onclick="() => _showPurgeModal = false"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small">
+                        با تایید این عملیات، لاگ‌های تغییرات <strong>قدیمی‌تر از بازه انتخابی</strong> حذف خواهند شد.
+                        هویت شما به عنوان مدیر و تعداد رکوردهای پاک‌شده به صورت <strong>غیرقابل حذف</strong> در تب «تاریخچه پاک‌سازی‌ها» ثبت خواهد شد.
+                    </p>
+                    <label class="form-label small fw-semibold">حداقل بازه نگهداری (روز — حداقل ۳۰ روز)</label>
+                    <select class="form-select" @bind="_retentionDays">
+                        <option value="90">۹۰ روز (۳ ماه)</option>
+                        <option value="180">۱۸۰ روز (۶ ماه)</option>
+                        <option value="365">۳۶۵ روز (۱ سال)</option>
+                    </select>
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-label-secondary" @onclick="() => _showPurgeModal = false">انصراف</button>
+                    <button type="button" class="btn btn-danger" disabled="@_saving" @onclick="PurgeAsync">تایید و پاک‌سازی</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string _tab = "changes";
+    private PagedResult<EntityAuditLog>? _result;
+    private IReadOnlyList<UserAccessLog> _sessions = [];
+    private bool _loading = true;
+    private bool _saving;
+    private string _tableFilter = "All";
+    private string _actionFilter = "All";
+    private string? _userFilter;
+    private int _page = 1;
+    private string? _sessionSearch;
+    private string _sessionActionFilter = "All";
+    private string? _message;
+    private bool _isError;
+    private EntityAuditLog? _diffLog;
+    private bool _showPurgeModal;
+    private int _retentionDays = 180;
+
+    protected override async Task OnInitializedAsync() => await SearchChangesAsync();
+
+    private async Task SwitchTabAsync(string tab)
+    {
+        _tab = tab;
+        if (tab == "sessions")
+        {
+            if (_sessions.Count == 0) await LoadSessionsAsync();
+        }
+        else
+        {
+            _page = 1;
+            await SearchChangesAsync();
+        }
+    }
+
+    private async Task LoadSessionsAsync()
+    {
+        _loading = true;
+        _sessions = await AuditLogService.RecentAccessLogsAsync(100);
+        _loading = false;
+    }
+
+    private List<UserAccessLog> FilteredSessions => _sessions
+        .Where(s => (_sessionActionFilter == "All" || s.ActionType == _sessionActionFilter) &&
+                    (string.IsNullOrWhiteSpace(_sessionSearch) ||
+                     s.Username.Contains(_sessionSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                     (s.FullName?.Contains(_sessionSearch.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)))
+        .ToList();
+
+    private async Task SearchChangesAsync()
+    {
+        _loading = true;
+        var action = _tab == "purges" ? "Purged" : _actionFilter;
+        var table = _tab == "purges" ? "All" : _tableFilter;
+        _result = await AuditLogService.SearchAsync(table, action, _userFilter, null, _page, 15);
+        _loading = false;
+    }
+
+    private async Task OnPageChangedAsync(int page)
+    {
+        _page = page;
+        await SearchChangesAsync();
+    }
+
+    private void OpenDiff(EntityAuditLog log) => _diffLog = log;
+
+    private async Task PurgeAsync()
+    {
+        _saving = true;
+        try
+        {
+            var deleted = await AuditLogService.PurgeOlderThanAsync(_retentionDays);
+            _showPurgeModal = false;
+            _message = $"{deleted} رکورد قدیمی پاک‌سازی شد و سند آن در تب «تاریخچه پاک‌سازی‌ها» ثبت گردید.";
+            _isError = false;
+            _page = 1;
+            await SearchChangesAsync();
+        }
+        catch (Exception ex) when (ex is ArgumentException)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+        finally { _saving = false; }
+    }
+
+    private static Dictionary<string, string?> ParseJsonDict(string? json)
+    {
+        var dict = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(json)) return dict;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                dict["Value"] = doc.RootElement.ToString();
+                return dict;
+            }
+            foreach (var prop in doc.RootElement.EnumerateObject())
+                dict[prop.Name] = prop.Value.ValueKind == JsonValueKind.String ? prop.Value.GetString() : prop.Value.GetRawText();
+        }
+        catch (JsonException)
+        {
+            dict["Raw"] = json;
+        }
+        return dict;
+    }
+
+    private sealed record DiffRow(string Field, string? OldVal, string? NewVal, bool Changed);
+
+    private static List<DiffRow> DiffRows(EntityAuditLog log)
+    {
+        var oldMap = ParseJsonDict(log.OldValuesJson);
+        var newMap = ParseJsonDict(log.NewValuesJson);
+        var keys = oldMap.Keys.Union(newMap.Keys, StringComparer.Ordinal).OrderBy(k => k);
+        return keys.Select(k =>
+        {
+            oldMap.TryGetValue(k, out var o);
+            newMap.TryGetValue(k, out var n);
+            return new DiffRow(k, o, n, !string.Equals(o, n, StringComparison.Ordinal));
+        }).ToList();
+    }
+
+    private static string ActionBadge(string a) => a switch
+    {
+        "Added" => "bg-label-success",
+        "Modified" => "bg-label-warning",
+        "Deleted" or "Purged" => "bg-label-danger",
+        _ => "bg-label-secondary"
+    };
+
+    private static string ActionTitle(string a) => a switch
+    {
+        "Added" => "افزودن",
+        "Modified" => "ویرایش",
+        "Deleted" => "حذف",
+        "Purged" => "پاک‌سازی",
+        _ => a
+    };
+}

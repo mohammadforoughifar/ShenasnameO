@@ -1,0 +1,455 @@
+@page "/"
+@attribute [Authorize(Policy = AppPermissions.ViewDashboard)]
+@implements IAsyncDisposable
+@inject IDashboardService DashboardService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+
+<PageTitle>داشبورد مدیریتی پایش هوشمند فناوری اطلاعات</PageTitle>
+
+<div dir="rtl">
+    <div class="dash-studio-toolbar mb-3">
+        <div class="d-flex align-items-center gap-3">
+            <div class="dash-studio-badge"><i class="ti ti-layout-dashboard fs-4"></i></div>
+            <div>
+                <h1 class="h5 fw-bold mb-0 text-dark">داشبورد مدیریتی پایش هوشمند</h1>
+                <small class="text-muted">
+                    آخرین بروزرسانی زنده:
+                    <strong class="font-monospace text-dark">@_lastUpdatedText</strong>
+                    <span class="mx-1">|</span>
+                    ۶ ویجت فعال روی صفحه
+                </small>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="badge bg-label-success d-none d-md-inline"><span class="online-dot bg-success me-1"></span>بروزرسانی خودکار هر ۶۰ ثانیه</span>
+            <button type="button" class="btn btn-sm btn-primary fw-bold px-3 rounded-3 shadow-xs" @onclick="RefreshAsync" disabled="@_loading">
+                <i class="ti ti-refresh me-1 @(_loading ? "dash-spin" : "")"></i>بروزرسانی زنده آمار
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="alert alert-danger py-2 small rounded-3">@_error</div>
+    }
+
+    @if (_metrics is null && _loading)
+    {
+        <div class="row g-3">
+            @for (int i = 0; i < 6; i++)
+            {
+                <div class="col-12 col-lg-4">
+                    <div class="card border-0 shadow-sm rounded-4 p-4" style="height: 290px;">
+                        <div class="placeholder-glow">
+                            <span class="placeholder col-6 mb-3 rounded"></span>
+                            <span class="placeholder col-12 mb-2 rounded"></span>
+                            <span class="placeholder col-9 mb-2 rounded"></span>
+                            <span class="placeholder col-11 rounded" style="height: 120px;"></span>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (_metrics is not null)
+    {
+        var m = _metrics;
+        var onlinePct = m.TotalComputers > 0 ? (int)Math.Round(m.OnlineComputers * 100.0 / m.TotalComputers) : 100;
+
+        <!-- KPI Row -->
+        <div class="row g-3 mb-3">
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm rounded-4 h-100">
+                    <div class="card-body d-flex align-items-center gap-3 py-3">
+                        <div class="avatar avatar-md bg-label-primary rounded-3 p-2"><i class="ti ti-devices fs-3"></i></div>
+                        <div>
+                            <div class="text-muted small">کل سیستم‌های شناسایی‌شده</div>
+                            <h3 class="fw-bold mb-0 text-dark">@m.TotalComputers</h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm rounded-4 h-100">
+                    <div class="card-body d-flex align-items-center gap-3 py-3">
+                        <div class="avatar avatar-md bg-label-success rounded-3 p-2"><i class="ti ti-plug-connected fs-3"></i></div>
+                        <div>
+                            <div class="text-muted small">آنلاین (۱۵ دقیقه اخیر)</div>
+                            <h3 class="fw-bold mb-0 text-success">@m.OnlineComputers <small class="fs-6 text-muted">(@onlinePct٪)</small></h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm rounded-4 h-100">
+                    <div class="card-body d-flex align-items-center gap-3 py-3">
+                        <div class="avatar avatar-md @ScoreLabelBg(m.AverageSecurityScore) rounded-3 p-2"><i class="ti ti-shield-check fs-3"></i></div>
+                        <div>
+                            <div class="text-muted small">میانگین امتیاز امنیتی</div>
+                            <h3 class="fw-bold mb-0 @ScoreText(m.AverageSecurityScore)">@m.AverageSecurityScore٪</h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm rounded-4 h-100">
+                    <div class="card-body d-flex align-items-center gap-3 py-3">
+                        <div class="avatar avatar-md bg-label-danger rounded-3 p-2"><i class="ti ti-alert-triangle fs-3"></i></div>
+                        <div>
+                            <div class="text-muted small">هشدارهای نیازمند اقدام</div>
+                            <h3 class="fw-bold mb-0 text-danger">@(m.AtRiskComputers + m.PendingHardwareAlerts + m.ExpiringLicenses)</h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Widget Grid (6 widgets) -->
+        <div class="row g-3 align-items-stretch">
+            <!-- Widget 1: Fleet donut -->
+            <div class="col-12 col-md-6 col-xl-4">
+                <div class="card border-0 shadow-sm rounded-4 h-100 dash-widget-card">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="fw-bold mb-0 text-dark">دارایی‌ها</h6>
+                            <a href="/computers" class="text-muted small text-decoration-none">جزئیات <i class="ti ti-chevron-left"></i></a>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <small class="text-muted" style="font-size: 0.72rem;">کل دارایی‌های پایش‌شده</small>
+                            <span class="fw-bold text-dark fs-5">@m.TotalComputers</span>
+                        </div>
+                        <div style="height: 205px; position: relative;">
+                            <canvas id="fleetDonutChart"></canvas>
+                        </div>
+                        <div class="row g-2 mt-2">
+                            <div class="col-6">
+                                <div class="dash-mini-pill bg-label-success small"><span>آنلاین</span><strong>@m.OnlineComputers</strong></div>
+                            </div>
+                            <div class="col-6">
+                                <div class="dash-mini-pill bg-label-danger small"><span>آفلاین</span><strong>@m.OfflineComputers</strong></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Widget 2: Security radar -->
+            <div class="col-12 col-md-6 col-xl-4">
+                <div class="card border-0 shadow-sm rounded-4 h-100 dash-widget-card">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="fw-bold mb-0 text-dark">پایش امنیت و سلامت</h6>
+                            <AuthorizeView Policy="@AppPermissions.ViewSecurityCenter">
+                                <a href="/security-center" class="text-muted small text-decoration-none">مرکز امنیت <i class="ti ti-chevron-left"></i></a>
+                            </AuthorizeView>
+                        </div>
+                        <div style="height: 210px; position: relative;">
+                            <canvas id="securityRadarChart"></canvas>
+                        </div>
+                        <div class="row g-2 mt-2">
+                            <div class="col-6">
+                                <div class="dash-mini-pill bg-label-primary small"><span>مطابق سیاست (≥۸۰)</span><strong>@m.CompliantComputers</strong></div>
+                            </div>
+                            <div class="col-6">
+                                <div class="dash-mini-pill bg-label-danger small"><span>دارای آسیب‌پذیری</span><strong>@m.AtRiskComputers</strong></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Widget 3: Department stability bar -->
+            <div class="col-12 col-md-12 col-xl-4">
+                <div class="card border-0 shadow-sm rounded-4 h-100 dash-widget-card">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="fw-bold mb-0 text-dark">پایداری و امنیت واحدها</h6>
+                            <span class="badge bg-label-primary" style="font-size: 0.68rem;">امتیاز از ۱۰۰</span>
+                        </div>
+                        <div style="height: 290px; position: relative;">
+                            <canvas id="departmentBarChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Widget 4: At-risk computers -->
+            <div class="col-12 col-xl-6">
+                <div class="card border-0 shadow-sm rounded-4 h-100 dash-widget-card">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="fw-bold mb-0 text-dark"><i class="ti ti-shield-exclamation text-danger me-1"></i>سیستم‌های نیازمند توجه امنیتی</h6>
+                            <a href="/computers?security=at_risk" class="text-muted small text-decoration-none">مشاهده همه <i class="ti ti-chevron-left"></i></a>
+                        </div>
+                        @if (m.RecentAtRiskComputers.Count == 0)
+                        {
+                            <div class="text-center text-muted py-5 small"><i class="ti ti-circle-check fs-1 text-success d-block mb-2"></i>همه سیستم‌ها از حداقل امتیاز امنیتی ۸۰ برخوردارند.</div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive">
+                                <table class="table table-hover align-middle mb-0 small">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>سیستم</th>
+                                            <th>کاربر / واحد</th>
+                                            <th>نقص امنیتی</th>
+                                            <th class="text-center">امتیاز</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var pc in m.RecentAtRiskComputers)
+                                        {
+                                            <tr class="cursor-pointer" @onclick="@(() => Nav.NavigateTo($"/computer/{pc.Id}"))">
+                                                <td>
+                                                    <div class="fw-bold text-dark ltr text-end">@pc.MachineName</div>
+                                                    <div class="text-muted ltr text-end" style="font-size: 0.72rem;">@pc.IPv4Address</div>
+                                                </td>
+                                                <td>
+                                                    <div>@(pc.PersonnelFullName ?? pc.CurrentUser ?? "-")</div>
+                                                    <div class="text-muted" style="font-size: 0.72rem;">@pc.DepartmentName</div>
+                                                </td>
+                                                <td style="font-size: 0.72rem;">
+                                                    @if (pc.Security?.AntivirusEnabled != true)
+                                                    {
+                                                        <span class="badge bg-label-danger me-1 mb-1">آنتی‌ویروس خاموش</span>
+                                                    }
+                                                    @if (pc.Security?.FirewallEnabled != true)
+                                                    {
+                                                        <span class="badge bg-label-danger me-1 mb-1">فایروال خاموش</span>
+                                                    }
+                                                    @if (pc.Security?.SmbV1Enabled == true)
+                                                    {
+                                                        <span class="badge bg-label-warning me-1 mb-1">SMBv1 فعال</span>
+                                                    }
+                                                    @if (pc.Security?.UacEnabled != true)
+                                                    {
+                                                        <span class="badge bg-label-warning me-1 mb-1">UAC خاموش</span>
+                                                    }
+                                                </td>
+                                                <td class="text-center">
+                                                    <span class="badge @ScoreBadge(pc.Security?.Score ?? 0)">@(pc.Security?.Score ?? 0)٪</span>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Widget 5: Hardware alerts & expiries -->
+            <div class="col-12 col-xl-6">
+                <div class="card border-0 shadow-sm rounded-4 h-100 dash-widget-card">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="fw-bold mb-0 text-dark"><i class="ti ti-bell-ringing text-warning me-1"></i>هشدار جابه‌جایی قطعات و انقضاها</h6>
+                            <AuthorizeView Policy="@AppPermissions.ViewHardwareAlerts">
+                                <a href="/hardware-alerts" class="text-muted small text-decoration-none">بررسی هشدارها <i class="ti ti-chevron-left"></i></a>
+                            </AuthorizeView>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-12 col-md-6">
+                                <div class="fw-bold small text-dark mb-2">جابه‌جایی در انتظار تایید (@m.PendingHardwareAlerts)</div>
+                                @if (m.RecentHardwareAlerts.Count == 0)
+                                {
+                                    <div class="text-muted small py-3">موردی در انتظار بررسی نیست.</div>
+                                }
+                                else
+                                {
+                                    @foreach (var a in m.RecentHardwareAlerts.Take(4))
+                                    {
+                                        <div class="border rounded-3 p-2 mb-2 bg-light" style="font-size: 0.76rem;">
+                                            <div class="d-flex justify-content-between">
+                                                <strong class="ltr">@a.SourceMachineName</strong>
+                                                <span class="badge bg-label-warning">@a.ComponentType</span>
+                                            </div>
+                                            <div class="text-muted text-truncate mt-1">@a.ComponentDisplayName</div>
+                                            <div class="text-muted mt-1" style="font-size: 0.68rem;">@a.DetectedAtUtc.ToRelativePersian()</div>
+                                        </div>
+                                    }
+                                }
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <div class="fw-bold small text-dark mb-2">انقضای ≤ ۹۰ روز آینده (@m.ExpiringLicenses)</div>
+                                @if (m.UpcomingLicenseExpiries.Count == 0)
+                                {
+                                    <div class="text-muted small py-3">انقضای نزدیکی ثبت نشده است.</div>
+                                }
+                                else
+                                {
+                                    @foreach (var lic in m.UpcomingLicenseExpiries.Take(4))
+                                    {
+                                        var days = lic.ExpirationDateUtc.HasValue ? (int)Math.Ceiling((lic.ExpirationDateUtc.Value - DateTime.UtcNow).TotalDays) : 0;
+                                        <div class="border rounded-3 p-2 mb-2 bg-light" style="font-size: 0.76rem;">
+                                            <div class="d-flex justify-content-between gap-1">
+                                                <strong class="text-truncate">@lic.Title</strong>
+                                                <span class="badge @(days <= 30 ? "bg-label-danger" : "bg-label-info") text-nowrap">@(days <= 0 ? "منقضی" : $"{days} روز")</span>
+                                            </div>
+                                            <div class="text-muted mt-1" style="font-size: 0.68rem;">@lic.Category | @(lic.ExpirationDateUtc?.ToPersianDate() ?? "-")</div>
+                                        </div>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Widget 6: Recent audit stream -->
+            <div class="col-12">
+                <div class="card border-0 shadow-sm rounded-4 dash-widget-card">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="fw-bold mb-0 text-dark"><i class="ti ti-history text-primary me-1"></i>جریان وقایع و تغییرات اخیر سامانه</h6>
+                            <AuthorizeView Policy="@AppPermissions.ViewAuditLogs">
+                                <a href="/audit-logs" class="text-muted small text-decoration-none">گزارش کامل ممیزی <i class="ti ti-chevron-left"></i></a>
+                            </AuthorizeView>
+                        </div>
+                        @if (m.RecentActivities.Count == 0)
+                        {
+                            <div class="text-muted small text-center py-3">هنوز رویدادی ثبت نشده است.</div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive">
+                                <table class="table table-sm table-hover align-middle mb-0 small">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>زمان</th>
+                                            <th>کاربر</th>
+                                            <th>موجودیت</th>
+                                            <th>عملیات</th>
+                                            <th>شناسه رکورد</th>
+                                            <th>خلاصه تغییر</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var log in m.RecentActivities)
+                                        {
+                                            <tr>
+                                                <td class="text-nowrap">
+                                                    <div>@log.TimestampUtc.ToPersianShortDateTime()</div>
+                                                    <small class="text-muted">@log.TimestampUtc.ToRelativePersian()</small>
+                                                </td>
+                                                <td class="fw-semibold">@log.Username</td>
+                                                <td><code>@log.TableName</code></td>
+                                                <td><span class="badge @ActionBadge(log.Action)">@ActionTitle(log.Action)</span></td>
+                                                <td class="ltr">@log.RecordId</td>
+                                                <td class="text-muted text-truncate" style="max-width: 280px;">@(log.NewValuesJson ?? log.OldValuesJson ?? "-")</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@inject NavigationManager Nav
+
+@code {
+    private DashboardMetricsDto? _metrics;
+    private bool _loading = true;
+    private string? _error;
+    private string _lastUpdatedText = "-";
+    private bool _chartsRendered;
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _autoRefreshTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _autoRefreshTask = AutoRefreshLoopAsync();
+    }
+
+    private async Task AutoRefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(60));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    await RefreshAsync(silent: true);
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task RefreshAsync() => await RefreshAsync(silent: false);
+
+    private async Task RefreshAsync(bool silent)
+    {
+        if (!silent) _loading = true;
+        _error = null;
+        try
+        {
+            _metrics = await DashboardService.GetMetricsAsync(_cts.Token);
+            _lastUpdatedText = PersianDateHelper.ToIranTime(DateTime.UtcNow).ToString("HH:mm:ss");
+            _chartsRendered = false;
+        }
+        catch (ForbiddenAccessException ex) { _error = ex.Message; }
+        catch (OperationCanceledException) { }
+        catch (Exception) { if (!silent) _error = "خطا در دریافت آمار داشبورد."; }
+        finally { _loading = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_metrics is not null && !_chartsRendered)
+        {
+            _chartsRendered = true;
+            var m = _metrics;
+            var model = new
+            {
+                fleetLabels = new[] { "آنلاین", "آفلاین" },
+                fleetCounts = new[] { m.OnlineComputers, m.OfflineComputers },
+                deptLabels = m.DepartmentScores.Select(d => d.Department).ToArray(),
+                deptScores = m.DepartmentScores.Select(d => d.SecurityScore).ToArray(),
+                securityCoverage = m.SecurityCoverage.ToArray()
+            };
+            try { await JS.InvokeVoidAsync("shenasnameRenderDashboardCharts", model); } catch { }
+        }
+    }
+
+    private static string ScoreBadge(int s) => s >= 80 ? "bg-label-success" : (s >= 60 ? "bg-label-warning" : "bg-label-danger");
+    private static string ScoreText(int s) => s >= 80 ? "text-success" : (s >= 60 ? "text-warning" : "text-danger");
+    private static string ScoreLabelBg(int s) => s >= 80 ? "bg-label-success" : (s >= 60 ? "bg-label-warning" : "bg-label-danger");
+    private static string ActionBadge(string a) => a switch
+    {
+        "Added" => "bg-label-success",
+        "Modified" => "bg-label-warning",
+        "Deleted" or "Purged" => "bg-label-danger",
+        _ => "bg-label-secondary"
+    };
+    private static string ActionTitle(string a) => a switch
+    {
+        "Added" => "افزودن",
+        "Modified" => "ویرایش",
+        "Deleted" => "حذف",
+        "Purged" => "پاک‌سازی",
+        _ => a
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        await _cts.CancelAsync();
+        if (_autoRefreshTask is not null)
+        {
+            try { await _autoRefreshTask; } catch { }
+        }
+        _cts.Dispose();
+    }
+}

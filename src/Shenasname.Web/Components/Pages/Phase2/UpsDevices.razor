@@ -1,0 +1,6 @@
+@page "/ups-devices"
+@attribute [Authorize(Policy = AppPermissions.ViewUps)]
+
+<PageTitle>دستگاه‌های UPS</PageTitle>
+
+<PhaseRoadmap Title="دستگاه‌های UPS" Icon="ti-plug" Policy="@AppPermissions.ViewUps" BoundFields="15" />

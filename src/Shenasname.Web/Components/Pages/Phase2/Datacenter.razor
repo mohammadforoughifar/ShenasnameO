@@ -1,0 +1,802 @@
+@page "/datacenter"
+@attribute [Authorize(Policy = AppPermissions.ViewDatacenter)]
+@inject IDatacenterService DcService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+
+<PageTitle>ESXi و سرویس‌ها</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-server-2 text-info me-2"></i>دیتاسنتر، مجازی‌سازهای ESXi و بارهای کاری</h4>
+            <p class="text-muted small mb-0">پایش منابع هاست‌ها از طریق VMware VIM25 SOAP، مدیریت قدرت ماشین‌های مجازی و شناسنامه سرویس‌ها، وب‌سایت‌ها، قفل‌ها و دیتابیس‌ها</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-label-success btn-sm" @onclick="ExportExcelAsync"><i class="ti ti-file-spreadsheet me-1"></i>خروجی اکسل کامل</button>
+            @if (_canManage)
+            {
+                <button type="button" class="btn btn-label-primary btn-sm" disabled="@_busy" @onclick="SyncAllAsync">
+                    <i class="ti ti-refresh me-1 @(_busy ? "spin" : "")"></i>همگام‌سازی همه هاست‌ها
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" @onclick="OpenAddForActiveTab">
+                    <i class="ti ti-plus me-1"></i>@AddButtonTitle
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    @if (_summary is not null && _summary.ExpiringLockWarnings.Count > 0)
+    {
+        <div class="alert alert-warning py-2 small d-flex align-items-start gap-2">
+            <i class="ti ti-usb fs-5 mt-1"></i>
+            <div>
+                <strong>هشدار انقضای قفل سخت‌افزاری:</strong>
+                @foreach (var w in _summary.ExpiringLockWarnings)
+                {
+                    <div>• @w</div>
+                }
+            </div>
+        </div>
+    }
+
+    @if (_summary is not null)
+    {
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm h-100"><div class="card-body py-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="text-muted small">هاست‌های ESXi متصل</span>
+                        <span class="avatar avatar-sm"><span class="avatar-initial rounded bg-label-info"><i class="ti ti-server-2"></i></span></span>
+                    </div>
+                    <h4 class="fw-bold mb-0"><span class="text-success">@_summary.ConnectedHosts</span> <small class="text-muted fs-6">از @_summary.TotalHosts هاست</small></h4>
+                </div></div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm h-100"><div class="card-body py-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="text-muted small">ماشین‌های مجازی روشن</span>
+                        <span class="avatar avatar-sm"><span class="avatar-initial rounded bg-label-success"><i class="ti ti-apps"></i></span></span>
+                    </div>
+                    <h4 class="fw-bold mb-0">@_summary.RunningVms <small class="text-muted fs-6">/ @_summary.TotalVms VM</small></h4>
+                </div></div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm h-100"><div class="card-body py-3 small">
+                    <div class="d-flex justify-content-between mb-1"><span class="text-muted">CPU کل: @_summary.TotalCpuGhz GHz</span><span class="fw-semibold">@_summary.UsedCpuGhz GHz</span></div>
+                    <div class="progress mb-2" style="height:6px"><div class="progress-bar @Group2Ui.ProgressColor(Pct(_summary.UsedCpuGhz, _summary.TotalCpuGhz))" style="width:@Pct(_summary.UsedCpuGhz, _summary.TotalCpuGhz)%"></div></div>
+                    <div class="d-flex justify-content-between mb-1"><span class="text-muted">RAM کل: @_summary.TotalMemoryGb GB</span><span class="fw-semibold">@_summary.UsedMemoryGb GB</span></div>
+                    <div class="progress" style="height:6px"><div class="progress-bar @Group2Ui.ProgressColor(Pct(_summary.UsedMemoryGb, _summary.TotalMemoryGb))" style="width:@Pct(_summary.UsedMemoryGb, _summary.TotalMemoryGb)%"></div></div>
+                </div></div>
+            </div>
+            <div class="col-6 col-xl-3">
+                <div class="card border-0 shadow-sm h-100"><div class="card-body py-3 small">
+                    <div class="d-flex justify-content-between mb-1"><span class="text-muted">ذخیره‌ساز کل: @_summary.TotalStorageTb TB</span><span class="fw-semibold">@_summary.UsedStorageTb TB</span></div>
+                    <div class="progress mb-2" style="height:6px"><div class="progress-bar @Group2Ui.ProgressColor(Pct(_summary.UsedStorageTb, _summary.TotalStorageTb))" style="width:@Pct(_summary.UsedStorageTb, _summary.TotalStorageTb)%"></div></div>
+                    <div class="text-muted" style="font-size:11px">وب‌سایت: @_summary.WebsitesCount | سرویس: @_summary.ServicesCount | DB: @_summary.DatabasesCount | قفل: @_summary.HardwareLocksCount</div>
+                </div></div>
+            </div>
+        </div>
+    }
+
+    <ul class="nav nav-pills nav-fill flex-wrap gap-1 mb-3 card border-0 shadow-sm p-2 small" role="tablist">
+        @foreach (var t in Tabs)
+        {
+            <li class="nav-item">
+                <button type="button" class="nav-link w-100 @(_tab == t.Key ? "active" : "")" @onclick="() => _tab = t.Key">
+                    <i class="ti @t.Icon me-1"></i>@t.Title
+                </button>
+            </li>
+        }
+    </ul>
+
+    @if (_loading)
+    {
+        <div class="card border-0 shadow-sm"><div class="card-body text-center py-5"><div class="spinner-border text-primary"></div></div></div>
+    }
+    else if (_tab == "hosts")
+    {
+        <div class="row g-3">
+            @if (_hosts.Count == 0)
+            {
+                <div class="col-12"><div class="card border-0 shadow-sm"><div class="card-body text-center text-muted py-5">هیچ هاست ESXi ثبت نشده است.</div></div></div>
+            }
+            @foreach (var h in _hosts)
+            {
+                <div class="col-12 col-xl-6">
+                    <div class="card border-0 shadow-sm h-100">
+                        <div class="card-header bg-transparent border-bottom d-flex justify-content-between align-items-center py-3">
+                            <div>
+                                <h5 class="fw-bold mb-1"><i class="ti ti-server me-2 text-primary"></i>@h.HostName</h5>
+                                <div class="small text-muted ltr-cell">@h.IpAddress:@h.Port • @h.EsxiVersion</div>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                @if (!h.IsEnabled)
+                                {
+                                    <span class="badge bg-label-dark">غیرفعال</span>
+                                }
+                                else if (h.IsConnected)
+                                {
+                                    <span class="badge bg-label-success"><i class="ti ti-circle-check me-1"></i>متصل</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-label-danger">عدم پاسخ</span>
+                                }
+                            </div>
+                        </div>
+                        <div class="card-body small">
+                            <div class="row g-2 mb-3 text-muted">
+                                <div class="col-6"><i class="ti ti-building-factory me-1"></i>@h.Manufacturer @h.Model</div>
+                                <div class="col-6 ltr-cell">سریال: @(h.SerialNumber ?? "---")</div>
+                                <div class="col-12">CPU: @h.CpuModel (@h.CpuCores هسته / @h.CpuThreads ترد) • BIOS: @(h.BiosVersion ?? "---")</div>
+                                <div class="col-6">آپ‌تایم: <strong>@h.UptimeDays روز</strong></div>
+                                <div class="col-6">آخرین همگام‌سازی: @(h.LastSyncAtUtc?.ToRelativePersian() ?? "---")</div>
+                            </div>
+                            @ResourceBar("CPU", h.CpuUsedGhz, h.CpuTotalGhz, "GHz", h.CpuUsedPercent)
+                            @ResourceBar("RAM", h.MemoryUsedGb, h.MemoryTotalGb, "GB", h.MemoryUsedPercent)
+                            @ResourceBar("Storage", h.StorageUsedTb, h.StorageTotalTb, "TB", h.StorageUsedPercent)
+                            @if (!string.IsNullOrWhiteSpace(h.LastSyncStatus) && !h.IsConnected)
+                            {
+                                <div class="alert alert-danger py-2 px-2 mt-2 mb-0" style="font-size:11px">@h.LastSyncStatus</div>
+                            }
+                        </div>
+                        <div class="card-footer bg-transparent border-top d-flex flex-wrap justify-content-between align-items-center gap-1 py-2">
+                            <div class="d-flex flex-wrap gap-1">
+                                <button type="button" class="btn btn-sm btn-label-secondary" @onclick="() => ShowDatastores(h)"><i class="ti ti-database me-1"></i>Datastoreها (@h.DatastoreCount)</button>
+                                <button type="button" class="btn btn-sm btn-label-info" @onclick="() => FilterVmsByHost(h.Id)"><i class="ti ti-apps me-1"></i>VMها (@h.RunningVmCount/@h.VmCount)</button>
+                            </div>
+                            @if (_canManage)
+                            {
+                                <div class="d-flex flex-wrap gap-1">
+                                    <button type="button" class="btn btn-sm btn-label-primary" disabled="@(_syncingId == h.Id)" @onclick="() => SyncHostAsync(h.Id)">
+                                        <i class="ti ti-refresh @(_syncingId == h.Id ? "spin" : "")"></i> همگام‌سازی
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-icon btn-label-secondary" title="ویرایش" @onclick="() => OpenHostEdit(h)"><i class="ti ti-edit"></i></button>
+                                    @if (_confirmHostDelete == h.Id)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-danger" @onclick="() => DeleteHostAsync(h.Id)">تایید حذف؟</button>
+                                        <button type="button" class="btn btn-sm btn-label-secondary" @onclick="() => _confirmHostDelete = null">انصراف</button>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="btn btn-sm btn-icon btn-label-danger" title="حذف" @onclick="() => _confirmHostDelete = h.Id"><i class="ti ti-trash"></i></button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (_tab == "vms")
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-transparent border-bottom py-3">
+                <div class="row g-2 align-items-center">
+                    <div class="col-12 col-md-4"><h5 class="fw-bold mb-0">ماشین‌های مجازی (@_filteredVms.Count)</h5></div>
+                    <div class="col-6 col-md-3">
+                        <select class="form-select form-select-sm" @bind="_vmHostFilter" @bind:after="ApplyVmFilter">
+                            <option value="0">همه هاست‌ها</option>
+                            @foreach (var h in _hosts) { <option value="@h.Id">@h.HostName</option> }
+                        </select>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <select class="form-select form-select-sm" @bind="_vmPowerFilter" @bind:after="ApplyVmFilter">
+                            <option value="all">همه وضعیت‌ها</option>
+                            <option value="poweredOn">روشن</option>
+                            <option value="poweredOff">خاموش</option>
+                            <option value="suspended">معلق</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <input class="form-control form-control-sm" placeholder="جستجوی نام VM، IP، OS..." @bind="_vmSearch" @bind:event="oninput" @bind:after="ApplyVmFilter" />
+                    </div>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle small mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>نام ماشین مجازی</th>
+                            <th>هاست</th>
+                            <th>وضعیت قدرت</th>
+                            <th>سیستم‌عامل مهمان</th>
+                            <th class="ltr-cell">IP / کلاینت مرتبط</th>
+                            <th>vCPU / RAM / دیسک</th>
+                            <th>VMware Tools</th>
+                            @if (_canManage) { <th style="min-width:230px">عملیات قدرت</th> }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var v in _filteredVms)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="fw-bold">@v.VmName</div>
+                                    <div class="text-muted ltr-cell" style="font-size:11px">@v.MoRefId @(!string.IsNullOrWhiteSpace(v.Annotation) ? $"• {Truncate(v.Annotation, 55)}" : "")</div>
+                                </td>
+                                <td class="small">@(v.EsxiHost?.HostName ?? "---")</td>
+                                <td><span class="badge @Group2Ui.PowerBadge(v.PowerState)">@Group2Ui.PowerFa(v.PowerState)</span></td>
+                                <td>@(v.GuestOs ?? "---")</td>
+                                <td class="ltr-cell">
+                                    <div>@(v.IpAddress ?? "---")</div>
+                                    @if (v.LinkedComputerId.HasValue)
+                                    {
+                                        <a href="/computers" class="text-primary" style="font-size:11px"><i class="ti ti-link"></i> متصل به شناسنامه کلاینت</a>
+                                    }
+                                </td>
+                                <td>@v.CpuCount vCPU • @(v.MemoryMb / 1024.0).ToString("0.#") GB • @v.StorageCommittedGb GB</td>
+                                <td><span class="badge @(v.ToolsStatus == "toolsOk" ? "bg-label-success" : "bg-label-secondary")">@(v.ToolsStatus ?? "---")</span></td>
+                                @if (_canManage)
+                                {
+                                    <td>
+                                        @if (_confirmVmAction is { } cva && cva.VmId == v.Id)
+                                        {
+                                            <div class="d-flex flex-wrap gap-1 align-items-center">
+                                                <span class="text-danger fw-bold">@cva.Action تایید؟</span>
+                                                <button type="button" class="btn btn-xs btn-danger" disabled="@_busy" @onclick="() => ExecuteVmActionAsync(v.Id, cva.Action)">بله</button>
+                                                <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => _confirmVmAction = null">خیر</button>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <div class="d-flex flex-wrap gap-1">
+                                                @if (v.PowerState != "poweredOn")
+                                                {
+                                                    <button type="button" class="btn btn-xs btn-label-success" disabled="@_busy" @onclick="() => ExecuteVmActionAsync(v.Id, VmPowerAction.PowerOn)"><i class="ti ti-player-play"></i> روشن</button>
+                                                }
+                                                @if (v.PowerState == "poweredOn")
+                                                {
+                                                    <button type="button" class="btn btn-xs btn-label-info" @onclick="() => _confirmVmAction = new(v.Id, VmPowerAction.ShutdownGuest)">Shutdown</button>
+                                                    <button type="button" class="btn btn-xs btn-label-warning" @onclick="() => _confirmVmAction = new(v.Id, VmPowerAction.RebootGuest)">Reboot</button>
+                                                    <button type="button" class="btn btn-xs btn-label-danger" @onclick="() => _confirmVmAction = new(v.Id, VmPowerAction.PowerOff)">PowerOff</button>
+                                                    <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => _confirmVmAction = new(v.Id, VmPowerAction.Suspend)">Suspend</button>
+                                                }
+                                            </div>
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else if (_tab == "websites")
+    {
+        <div class="card border-0 shadow-sm"><div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light"><tr><th>عنوان سایت</th><th>سرور میزبان</th><th>کاربرد</th><th>آدرس LAN</th><th>آدرس WAN</th><th>وضعیت</th>@if (_canManage) { <th>عملیات</th> }</tr></thead>
+                <tbody>
+                    @foreach (var w in _websites)
+                    {
+                        <tr>
+                            <td class="fw-bold">@w.SiteTitle</td>
+                            <td>@w.ServerName <div class="text-muted ltr-cell" style="font-size:11px">@(w.ServerIp ?? w.EsxiHostName)</div></td>
+                            <td>@w.Purpose</td>
+                            <td class="ltr-cell"><a href="@w.BuiltLanUrl" target="_blank" rel="noopener noreferrer" class="text-primary">@w.BuiltLanUrl <i class="ti ti-external-link"></i></a></td>
+                            <td class="ltr-cell">
+                                @if (w.HasWanAccess && !string.IsNullOrEmpty(w.BuiltWanUrl))
+                                {
+                                    <a href="@w.BuiltWanUrl" target="_blank" rel="noopener noreferrer" class="text-info">@w.BuiltWanUrl <i class="ti ti-external-link"></i></a>
+                                }
+                                else { <span class="badge bg-label-secondary">فقط داخلی</span> }
+                            </td>
+                            <td><span class="badge @(w.Status == "فعال" ? "bg-label-success" : "bg-label-secondary")">@w.Status</span></td>
+                            @if (_canManage)
+                            {
+                                <td>@RowActions(w.Id, () => OpenWebsiteEdit(w), () => DeleteWebsiteAsync(w.Id))</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div></div>
+    }
+    else if (_tab == "services")
+    {
+        <div class="card border-0 shadow-sm"><div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light"><tr><th>نام سرویس</th><th>نوع</th><th>سرور میزبان</th><th>پورت</th><th>کاربرد</th><th>وضعیت</th>@if (_canManage) { <th>عملیات</th> }</tr></thead>
+                <tbody>
+                    @foreach (var s in _services)
+                    {
+                        <tr>
+                            <td class="fw-bold">@s.ServiceName</td>
+                            <td><span class="badge bg-label-info">@s.ServiceType</span></td>
+                            <td>@s.ServerName <div class="text-muted ltr-cell" style="font-size:11px">@(s.ServerIp ?? s.EsxiHostName)</div></td>
+                            <td class="ltr-cell">@(s.PortNumber ?? "---")</td>
+                            <td>@s.Purpose</td>
+                            <td><span class="badge @(s.Status == "فعال" ? "bg-label-success" : "bg-label-secondary")">@s.Status</span></td>
+                            @if (_canManage) { <td>@RowActions(s.Id, () => OpenServiceEdit(s), () => DeleteServiceAsync(s.Id))</td> }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div></div>
+    }
+    else if (_tab == "locks")
+    {
+        <div class="card border-0 shadow-sm"><div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light"><tr><th>عنوان قفل</th><th>نوع / سریال</th><th>سرور / هاست</th><th>محل پورت فیزیکی</th><th>تاریخ انقضا</th><th>توضیحات</th>@if (_canManage) { <th>عملیات</th> }</tr></thead>
+                <tbody>
+                    @foreach (var l in _locks)
+                    {
+                        var expired = l.ExpirationDateUtc < DateTime.UtcNow;
+                        var soon = !expired && l.ExpirationDateUtc <= DateTime.UtcNow.AddDays(30);
+                        <tr>
+                            <td class="fw-bold">@l.LockTitle</td>
+                            <td>@l.LockType <div class="text-muted ltr-cell" style="font-size:11px">@(l.SerialOrCode ?? "---")</div></td>
+                            <td>@l.ServerName <div class="text-muted" style="font-size:11px">@l.EsxiHostName</div></td>
+                            <td>@(l.PhysicalPortLocation ?? "---")</td>
+                            <td>
+                                @if (l.ExpirationDateUtc.HasValue)
+                                {
+                                    <span class="badge @(expired ? "bg-label-danger" : soon ? "bg-label-warning" : "bg-label-success")">@l.ExpirationDateUtc.Value.ToPersianDate()</span>
+                                }
+                                else { <span class="text-muted">بدون انقضا</span> }
+                            </td>
+                            <td>@l.Description</td>
+                            @if (_canManage) { <td>@RowActions(l.Id, () => OpenLockEdit(l), () => DeleteLockAsync(l.Id))</td> }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div></div>
+    }
+    else if (_tab == "databases")
+    {
+        <div class="card border-0 shadow-sm"><div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light"><tr><th>نام دیتابیس</th><th>موتور</th><th>سرور / Instance</th><th>نرم‌افزار مرتبط</th><th>سیاست بکاپ‌گیری</th><th>توضیحات</th>@if (_canManage) { <th>عملیات</th> }</tr></thead>
+                <tbody>
+                    @foreach (var d in _databases)
+                    {
+                        <tr>
+                            <td class="fw-bold ltr-cell">@d.DatabaseName</td>
+                            <td><span class="badge bg-label-primary">@d.DbEngine</span></td>
+                            <td>@d.ServerName <div class="text-muted ltr-cell" style="font-size:11px">@(d.InstanceOrPort ?? d.ServerIp)</div></td>
+                            <td>@(d.RelatedApplication ?? "---")</td>
+                            <td>@(d.BackupPolicy ?? "---")</td>
+                            <td>@d.Description</td>
+                            @if (_canManage) { <td>@RowActions(d.Id, () => OpenDatabaseEdit(d), () => DeleteDatabaseAsync(d.Id))</td> }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div></div>
+    }
+</div>
+
+@* ==================== Modals ==================== *@
+@if (_datastoreHost is not null)
+{
+    @ModalShell($"Datastoreهای {_datastoreHost.HostName}", CloseModals,
+        @<div class="table-responsive">
+            <table class="table table-sm align-middle small">
+                <thead class="table-light"><tr><th>نام</th><th>نوع</th><th>ظرفیت (GB)</th><th>آزاد (GB)</th><th style="min-width:150px">مصرف</th><th>دسترسی</th></tr></thead>
+                <tbody>
+                    @foreach (var d in _datastores)
+                    {
+                        <tr>
+                            <td class="ltr-cell fw-semibold">@d.Name</td>
+                            <td>@d.Type</td>
+                            <td>@d.CapacityGb</td>
+                            <td>@d.FreeGb</td>
+                            <td>
+                                <div class="d-flex align-items-center gap-2">
+                                    <div class="progress flex-grow-1" style="height:6px"><div class="progress-bar @Group2Ui.ProgressColor((int)d.UsedPercent)" style="width:@d.UsedPercent%"></div></div>
+                                    <span>@d.UsedPercent%</span>
+                                </div>
+                            </td>
+                            <td><span class="badge @(d.Accessible ? "bg-label-success" : "bg-label-danger")">@(d.Accessible ? "فعال" : "قطع")</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>, null);
+}
+
+@if (_editHost is not null)
+{
+    RenderFragment body = @<div class="row g-3 small">
+        <div class="col-md-6"><label class="form-label">نام نمایشی هاست <span class="text-danger">*</span></label><input class="form-control" @bind="_editHost.HostName" /></div>
+        <div class="col-md-4"><label class="form-label">IP یا نام میزبان <span class="text-danger">*</span></label><input class="form-control ltr" @bind="_editHost.IpAddress" /></div>
+        <div class="col-md-2"><label class="form-label">پورت SDK</label><input type="number" class="form-control ltr" @bind="_editHost.Port" /></div>
+        <div class="col-md-4"><label class="form-label">نام کاربری</label><input class="form-control ltr" @bind="_editHost.Username" autocomplete="off" /></div>
+        <div class="col-md-8"><label class="form-label">رمز عبور جدید @(_editHost.Id > 0 ? "(خالی = بدون تغییر)" : "*")</label><input type="password" class="form-control ltr" @bind="_newHostPassword" autocomplete="new-password" placeholder="•••••••• (AES-256-GCM)" /></div>
+        <div class="col-md-4"><label class="form-label">شناسه اعتبارنامه خزانه (اختیاری)</label><input type="number" class="form-control ltr" @bind="_editHost.VaultCredentialId" placeholder="بدون اتصال به خزانه" /></div>
+        <div class="col-md-4 d-flex align-items-end gap-3 pb-1">
+            <div class="form-check"><input class="form-check-input" type="checkbox" id="hostEnabled" @bind="_editHost.IsEnabled" /><label class="form-check-label" for="hostEnabled">پایش فعال</label></div>
+        </div>
+        <div class="col-12 border rounded p-2 bg-light">
+            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="selfSigned" @bind="_editHost.AllowSelfSignedCert" /><label class="form-check-label" for="selfSigned">پذیرش گواهی Self-Signed آزمایشگاهی (فقط UntrustedRoot — خطای نام میزبان/انقضا همچنان رد می‌شود)</label></div>
+            <label class="form-label mb-1">پینینگ Thumbprint SHA-256 گواهی TLS (۶۴ کاراکتر Hex — اختیاری و امن‌ترین گزینه)</label>
+            <input class="form-control form-control-sm ltr" @bind="_editHost.ExpectedCertThumbprintSha256" placeholder="AA:BB:CC:... یا ۶۴ کاراکتر بدون جداکننده" />
+        </div>
+    </div>;
+    @ModalShell(_editHost.Id == 0 ? "افزودن هاست ESXi" : $"ویرایش {_editHost.HostName}", CloseModals, body, SaveHostAsync);
+}
+
+@if (_editWebsite is not null)
+{
+    RenderFragment body = @<div class="row g-3 small">
+        <div class="col-md-6"><label class="form-label">عنوان سایت *</label><input class="form-control" @bind="_editWebsite.SiteTitle" /></div>
+        <div class="col-md-6"><label class="form-label">کاربرد</label><input class="form-control" @bind="_editWebsite.Purpose" /></div>
+        <div class="col-md-4"><label class="form-label">نام سرور *</label><input class="form-control ltr" @bind="_editWebsite.ServerName" list="vmNames" /></div>
+        <div class="col-md-4"><label class="form-label">IP سرور</label><input class="form-control ltr" @bind="_editWebsite.ServerIp" /></div>
+        <div class="col-md-4"><label class="form-label">نام هاست ESXi</label><input class="form-control ltr" @bind="_editWebsite.EsxiHostName" /></div>
+        <div class="col-12 border rounded p-2">
+            <div class="fw-bold mb-2 text-primary">دسترسی شبکه داخلی (LAN)</div>
+            <div class="row g-2">
+                <div class="col-3"><select class="form-select form-select-sm ltr" @bind="_editWebsite.LanProtocol"><option value="http">http</option><option value="https">https</option></select></div>
+                <div class="col-5"><input class="form-control form-control-sm ltr" @bind="_editWebsite.LanAddress" placeholder="host یا IP *" /></div>
+                <div class="col-2"><input type="number" class="form-control form-control-sm ltr" @bind="_editWebsite.LanPort" placeholder="پورت" /></div>
+                <div class="col-2 form-check mt-1"><input class="form-check-input" type="checkbox" id="showLanPort" @bind="_editWebsite.ShowLanPortInUrl" /><label class="form-check-label" for="showLanPort">پورت در URL</label></div>
+            </div>
+        </div>
+        <div class="col-12 border rounded p-2">
+            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="hasWan" @bind="_editWebsite.HasWanAccess" /><label class="form-check-label fw-bold text-info" for="hasWan">دارای دسترسی اینترنتی (WAN)</label></div>
+            @if (_editWebsite.HasWanAccess)
+            {
+                <div class="row g-2">
+                    <div class="col-3"><select class="form-select form-select-sm ltr" @bind="_editWebsite.WanProtocol"><option value="https">https</option><option value="http">http</option></select></div>
+                    <div class="col-5"><input class="form-control form-control-sm ltr" @bind="_editWebsite.WanAddress" placeholder="sub.example.ir" /></div>
+                    <div class="col-2"><input type="number" class="form-control form-control-sm ltr" @bind="_editWebsite.WanPort" placeholder="پورت" /></div>
+                    <div class="col-2 form-check mt-1"><input class="form-check-input" type="checkbox" id="showWanPort" @bind="_editWebsite.ShowWanPortInUrl" /><label class="form-check-label" for="showWanPort">پورت در URL</label></div>
+                </div>
+            }
+        </div>
+        <div class="col-md-4"><label class="form-label">وضعیت</label><select class="form-select" @bind="_editWebsite.Status"><option value="فعال">فعال</option><option value="غیرفعال">غیرفعال</option><option value="در حال توسعه">در حال توسعه</option></select></div>
+        <div class="col-md-8"><label class="form-label">یادداشت</label><input class="form-control" @bind="_editWebsite.Notes" /></div>
+    </div>;
+    @ModalShell(_editWebsite.Id == 0 ? "افزودن وب‌سایت سازمانی" : "ویرایش وب‌سایت", CloseModals, body, SaveWebsiteAsync);
+}
+
+@if (_editService is not null)
+{
+    RenderFragment body = @<div class="row g-3 small">
+        <div class="col-md-6"><label class="form-label">نام سرویس *</label><input class="form-control ltr" @bind="_editService.ServiceName" /></div>
+        <div class="col-md-3"><label class="form-label">نوع سرویس</label><input class="form-control" @bind="_editService.ServiceType" /></div>
+        <div class="col-md-3"><label class="form-label">پورت(ها)</label><input class="form-control ltr" @bind="_editService.PortNumber" /></div>
+        @ServerFields(_editService.ServerName, v => { _editService.ServerName = v; }, _editService.ServerIp, v => { _editService.ServerIp = v; }, _editService.EsxiHostName, v => { _editService.EsxiHostName = v; })
+        <div class="col-md-4"><label class="form-label">وضعیت</label><select class="form-select" @bind="_editService.Status"><option value="فعال">فعال</option><option value="متوقف">متوقف</option><option value="غیرفعال">غیرفعال</option></select></div>
+        <div class="col-md-8"><label class="form-label">کاربرد</label><input class="form-control" @bind="_editService.Purpose" /></div>
+    </div>;
+    @ModalShell(_editService.Id == 0 ? "افزودن سرویس سرور" : "ویرایش سرویس", CloseModals, body, SaveServiceAsync);
+}
+
+@if (_editLock is not null)
+{
+    RenderFragment body = @<div class="row g-3 small">
+        <div class="col-md-6"><label class="form-label">عنوان قفل *</label><input class="form-control" @bind="_editLock.LockTitle" /></div>
+        <div class="col-md-3"><label class="form-label">نوع قفل</label><input class="form-control" @bind="_editLock.LockType" /></div>
+        <div class="col-md-3"><label class="form-label">سریال / کد</label><input class="form-control ltr" @bind="_editLock.SerialOrCode" /></div>
+        @ServerFields(_editLock.ServerName, v => { _editLock.ServerName = v; }, _editLock.ServerIp, v => { _editLock.ServerIp = v; }, _editLock.EsxiHostName, v => { _editLock.EsxiHostName = v; })
+        <div class="col-md-6"><label class="form-label">محل پورت فیزیکی</label><input class="form-control" @bind="_editLock.PhysicalPortLocation" /></div>
+        <div class="col-md-6"><label class="form-label">تاریخ انقضا (میلادی، اختیاری)</label><input type="date" class="form-control ltr" value="@_lockExpiryText" @onchange="OnLockDateChanged" /></div>
+        <div class="col-12"><label class="form-label">توضیحات</label><input class="form-control" @bind="_editLock.Description" /></div>
+    </div>;
+    @ModalShell(_editLock.Id == 0 ? "افزودن قفل سخت‌افزاری" : "ویرایش قفل", CloseModals, body, SaveLockAsync);
+}
+
+@if (_editDatabase is not null)
+{
+    RenderFragment body = @<div class="row g-3 small">
+        <div class="col-md-6"><label class="form-label">نام دیتابیس *</label><input class="form-control ltr" @bind="_editDatabase.DatabaseName" /></div>
+        <div class="col-md-6"><label class="form-label">موتور دیتابیس</label><input class="form-control" @bind="_editDatabase.DbEngine" /></div>
+        @ServerFields(_editDatabase.ServerName, v => { _editDatabase.ServerName = v; }, _editDatabase.ServerIp, v => { _editDatabase.ServerIp = v; }, _editDatabase.EsxiHostName, v => { _editDatabase.EsxiHostName = v; })
+        <div class="col-md-4"><label class="form-label">Instance / Port</label><input class="form-control ltr" @bind="_editDatabase.InstanceOrPort" /></div>
+        <div class="col-md-4"><label class="form-label">نرم‌افزار مرتبط</label><input class="form-control" @bind="_editDatabase.RelatedApplication" /></div>
+        <div class="col-md-4"><label class="form-label">سیاست بکاپ</label><input class="form-control" @bind="_editDatabase.BackupPolicy" /></div>
+        <div class="col-12"><label class="form-label">توضیحات</label><input class="form-control" @bind="_editDatabase.Description" /></div>
+    </div>;
+    @ModalShell(_editDatabase.Id == 0 ? "افزودن دیتابیس میزبانی‌شده" : "ویرایش دیتابیس", CloseModals, body, SaveDatabaseAsync);
+}
+
+<datalist id="vmNames">
+    @foreach (var v in _vms) { <option value="@v.VmName"></option> }
+</datalist>
+
+@code {
+    private static readonly (string Key, string Title, string Icon)[] Tabs =
+    [
+        ("hosts", "هاست‌های ESXi", "ti-server-2"),
+        ("vms", "ماشین‌های مجازی", "ti-apps"),
+        ("websites", "وب‌سایت‌ها", "ti-world-www"),
+        ("services", "سرویس‌های سرور", "ti-settings-cog"),
+        ("locks", "قفل‌های سخت‌افزاری", "ti-usb"),
+        ("databases", "دیتابیس‌ها", "ti-database")
+    ];
+
+    private string _tab = "hosts";
+    private bool _loading = true, _busy, _canManage;
+    private string? _message;
+    private bool _isError;
+    private int? _syncingId, _confirmHostDelete;
+    private (int VmId, VmPowerAction Action)? _confirmVmAction;
+
+    private DatacenterSummaryDto? _summary;
+    private IReadOnlyList<EsxiHost> _hosts = [];
+    private IReadOnlyList<EsxiVirtualMachine> _vms = [];
+    private List<EsxiVirtualMachine> _filteredVms = [];
+    private IReadOnlyList<ServerWebsite> _websites = [];
+    private IReadOnlyList<ServerService> _services = [];
+    private IReadOnlyList<ServerHardwareLock> _locks = [];
+    private IReadOnlyList<ServerHostedDatabase> _databases = [];
+
+    private int _vmHostFilter;
+    private string _vmPowerFilter = "all", _vmSearch = "";
+
+    private EsxiHost? _datastoreHost;
+    private IReadOnlyList<EsxiDatastoreDto> _datastores = [];
+    private HostEditModel? _editHost;
+    private string? _newHostPassword;
+    private ServerWebsite? _editWebsite;
+    private ServerService? _editService;
+    private ServerHardwareLock? _editLock;
+    private ServerHostedDatabase? _editDatabase;
+    private string _lockExpiryText = "";
+    private int? _confirmRowDelete;
+
+    private sealed class HostEditModel
+    {
+        public int Id { get; set; }
+        public string HostName { get; set; } = "";
+        public string IpAddress { get; set; } = "";
+        public int Port { get; set; } = 443;
+        public string Username { get; set; } = "root";
+        public int? VaultCredentialId { get; set; }
+        public bool IsEnabled { get; set; } = true;
+        public bool AllowSelfSignedCert { get; set; }
+        public string? ExpectedCertThumbprintSha256 { get; set; }
+    }
+
+    private string AddButtonTitle => _tab switch
+    {
+        "vms" => "افزودن هاست ESXi",
+        "websites" => "افزودن وب‌سایت",
+        "services" => "افزودن سرویس",
+        "locks" => "افزودن قفل سخت‌افزاری",
+        "databases" => "افزودن دیتابیس",
+        _ => "افزودن هاست ESXi"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canManage = await CurrentUser.IsSuperAdminAsync() || await CurrentUser.HasPermissionAsync(AppPermissions.ManageDatacenter);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _summary = await DcService.GetSummaryAsync();
+        _hosts = await DcService.ListHostsAsync();
+        _vms = await DcService.ListVmsAsync();
+        _websites = await DcService.ListWebsitesAsync();
+        _services = await DcService.ListServicesAsync();
+        _locks = await DcService.ListLocksAsync();
+        _databases = await DcService.ListDatabasesAsync();
+        ApplyVmFilter();
+        _loading = false;
+    }
+
+    private void ApplyVmFilter()
+    {
+        var s = _vmSearch.Trim();
+        _filteredVms = _vms.Where(v =>
+            (_vmHostFilter <= 0 || v.EsxiHostId == _vmHostFilter) &&
+            (_vmPowerFilter == "all" || v.PowerState == _vmPowerFilter) &&
+            (s.Length == 0 || v.VmName.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+             (v.IpAddress?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+             (v.GuestOs?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false)))
+            .ToList();
+    }
+
+    private void FilterVmsByHost(int hostId) { _vmHostFilter = hostId; ApplyVmFilter(); _tab = "vms"; }
+
+    private void ShowDatastores(EsxiHost h)
+    {
+        _datastoreHost = h;
+        _datastores = System.Text.Json.JsonSerializer.Deserialize<List<EsxiDatastoreDto>>(h.DatastoresJson ?? "[]") ?? [];
+    }
+
+    private async Task SyncHostAsync(int id) => await RunBusyAsync(async () =>
+    {
+        _syncingId = id;
+        var (ok, msg) = await DcService.SyncHostAsync(id);
+        Show(msg, !ok);
+        await LoadAsync();
+        _syncingId = null;
+    });
+
+    private async Task SyncAllAsync() => await RunBusyAsync(async () =>
+    {
+        var r = await DcService.SyncAllHostsAsync();
+        Show(r.Summary, r.Failed > 0 && r.Succeeded == 0);
+        await LoadAsync();
+    });
+
+    private async Task ExecuteVmActionAsync(int vmId, VmPowerAction action) => await RunBusyAsync(async () =>
+    {
+        _confirmVmAction = null;
+        var (ok, msg) = await DcService.ExecuteVmPowerActionAsync(vmId, action);
+        Show(msg, !ok);
+        await LoadAsync();
+    });
+
+    private void OpenAddForActiveTab()
+    {
+        switch (_tab)
+        {
+            case "websites": OpenWebsiteEdit(null); break;
+            case "services": OpenServiceEdit(null); break;
+            case "locks": OpenLockEdit(null); break;
+            case "databases": OpenDatabaseEdit(null); break;
+            default: OpenHostEdit(null); break;
+        }
+    }
+
+    private void OpenHostEdit(EsxiHost? h)
+    {
+        _newHostPassword = null;
+        _confirmHostDelete = null;
+        _editHost = h is null
+            ? new HostEditModel()
+            : new HostEditModel { Id = h.Id, HostName = h.HostName, IpAddress = h.IpAddress, Port = h.Port, Username = h.Username, VaultCredentialId = h.VaultCredentialId, IsEnabled = h.IsEnabled, AllowSelfSignedCert = h.AllowSelfSignedCert, ExpectedCertThumbprintSha256 = h.ExpectedCertThumbprintSha256 };
+    }
+
+    private async Task SaveHostAsync() => await RunBusyAsync(async () =>
+    {
+        if (_editHost is null) return;
+        var entity = new EsxiHost
+        {
+            Id = _editHost.Id, HostName = _editHost.HostName, IpAddress = _editHost.IpAddress, Port = _editHost.Port,
+            Username = _editHost.Username, VaultCredentialId = _editHost.VaultCredentialId, IsEnabled = _editHost.IsEnabled,
+            AllowSelfSignedCert = _editHost.AllowSelfSignedCert, ExpectedCertThumbprintSha256 = _editHost.ExpectedCertThumbprintSha256
+        };
+        await DcService.SaveHostAsync(new EsxiSaveRequest(entity, string.IsNullOrWhiteSpace(_newHostPassword) ? null : _newHostPassword));
+        CloseModals();
+        Show("هاست ESXi ذخیره شد.", false);
+        await LoadAsync();
+    });
+
+    private async Task DeleteHostAsync(int id) => await RunBusyAsync(async () =>
+    {
+        _confirmHostDelete = null;
+        await DcService.DeleteHostAsync(id);
+        Show("هاست و ماشین‌های مجازی آن حذف شد.", false);
+        await LoadAsync();
+    });
+
+    private void OpenWebsiteEdit(ServerWebsite? w) => _editWebsite = Clone(w);
+    private void OpenServiceEdit(ServerService? s) => _editService = Clone(s);
+    private void OpenLockEdit(ServerHardwareLock? l)
+    {
+        _editLock = Clone(l);
+        _lockExpiryText = l?.ExpirationDateUtc?.ToString("yyyy-MM-dd") ?? "";
+    }
+    private void OpenDatabaseEdit(ServerHostedDatabase? d) => _editDatabase = Clone(d);
+
+    private void OnLockDateChanged(ChangeEventArgs e)
+    {
+        _lockExpiryText = e.Value?.ToString() ?? "";
+        if (_editLock is not null)
+            _editLock.ExpirationDateUtc = DateTime.TryParse(_lockExpiryText, out var dt) ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : null;
+    }
+
+    private Task SaveWebsiteAsync() => SaveWorkloadAsync(async () => { if (_editWebsite is not null) await DcService.SaveWebsiteAsync(_editWebsite); }, "وب‌سایت");
+    private Task SaveServiceAsync() => SaveWorkloadAsync(async () => { if (_editService is not null) await DcService.SaveServiceAsync(_editService); }, "سرویس");
+    private Task SaveLockAsync() => SaveWorkloadAsync(async () => { if (_editLock is not null) await DcService.SaveLockAsync(_editLock); }, "قفل سخت‌افزاری");
+    private Task SaveDatabaseAsync() => SaveWorkloadAsync(async () => { if (_editDatabase is not null) await DcService.SaveDatabaseAsync(_editDatabase); }, "دیتابیس");
+
+    private async Task SaveWorkloadAsync(Func<Task> save, string title) => await RunBusyAsync(async () =>
+    {
+        await save();
+        CloseModals();
+        Show($"{title} با موفقیت ذخیره شد.", false);
+        await LoadAsync();
+    });
+
+    private Task DeleteWebsiteAsync(int id) => DeleteWorkloadAsync(() => DcService.DeleteWebsiteAsync(id));
+    private Task DeleteServiceAsync(int id) => DeleteWorkloadAsync(() => DcService.DeleteServiceAsync(id));
+    private Task DeleteLockAsync(int id) => DeleteWorkloadAsync(() => DcService.DeleteLockAsync(id));
+    private Task DeleteDatabaseAsync(int id) => DeleteWorkloadAsync(() => DcService.DeleteDatabaseAsync(id));
+
+    private async Task DeleteWorkloadAsync(Func<Task> del) => await RunBusyAsync(async () =>
+    {
+        _confirmRowDelete = null;
+        await del();
+        Show("رکورد حذف شد.", false);
+        await LoadAsync();
+    });
+
+    private async Task ExportExcelAsync()
+    {
+        var bytes = await DcService.ExportCatalogExcelAsync();
+        await JS.InvokeVoidAsync("shenasnameDownloadFile", $"Datacenter-{DateTime.Now:yyyyMMdd-HHmm}.xlsx", Convert.ToBase64String(bytes));
+    }
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        _busy = true;
+        try { await action(); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ForbiddenAccessException or KeyNotFoundException) { Show(ex.Message, true); }
+        finally { _busy = false; _syncingId = null; }
+    }
+
+    private void CloseModals()
+    {
+        _datastoreHost = null; _editHost = null; _editWebsite = null; _editService = null; _editLock = null; _editDatabase = null; _newHostPassword = null;
+    }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+
+    private static int Pct(double used, double total) => total > 0 ? (int)Math.Clamp(Math.Round(used * 100.0 / total), 0, 100) : 0;
+    private static string Truncate(string? s, int n) => string.IsNullOrEmpty(s) ? "" : s.Length <= n ? s : s[..n] + "…";
+
+    private static T Clone<T>(T? item) where T : ServerWorkloadBase, new()
+    {
+        if (item is null) return new T();
+        var json = System.Text.Json.JsonSerializer.Serialize(item);
+        return System.Text.Json.JsonSerializer.Deserialize<T>(json) ?? new T();
+    }
+
+    private RenderFragment ResourceBar(string label, double used, double total, string unit, double pct) => @<div class="mb-2">
+        <div class="d-flex justify-content-between small mb-1"><span class="text-muted">@label</span><span class="fw-semibold ltr">@used / @total @unit (@pct%)</span></div>
+        <div class="progress" style="height:6px"><div class="progress-bar @Group2Ui.ProgressColor((int)pct)" style="width:@pct%"></div></div>
+    </div>;
+
+    private RenderFragment RowActions(int id, Action edit, Func<Task> delete) => @<div class="d-flex gap-1">
+        <button type="button" class="btn btn-sm btn-icon btn-label-secondary" @onclick="() => edit()"><i class="ti ti-edit"></i></button>
+        @if (_confirmRowDelete == id)
+        {
+            <button type="button" class="btn btn-sm btn-danger" @onclick="() => delete()">حذف؟</button>
+            <button type="button" class="btn btn-sm btn-label-secondary" @onclick="() => _confirmRowDelete = null">خیر</button>
+        }
+        else
+        {
+            <button type="button" class="btn btn-sm btn-icon btn-label-danger" @onclick="() => _confirmRowDelete = id"><i class="ti ti-trash"></i></button>
+        }
+    </div>;
+
+    private RenderFragment ServerFields(string serverName, Action<string> setName, string? serverIp, Action<string?> setIp, string? hostName, Action<string?> setHost) => @<text>
+        <div class="col-md-4"><label class="form-label">نام سرور *</label><input class="form-control ltr" value="@serverName" @onchange='e => setName(e.Value?.ToString() ?? "")' list="vmNames" /></div>
+        <div class="col-md-4"><label class="form-label">IP سرور</label><input class="form-control ltr" value="@serverIp" @onchange="e => setIp(e.Value?.ToString())" /></div>
+        <div class="col-md-4"><label class="form-label">نام هاست ESXi</label><input class="form-control ltr" value="@hostName" @onchange="e => setHost(e.Value?.ToString())" /></div>
+    </text>;
+
+    private RenderFragment ModalShell(string title, Action close, RenderFragment body, Func<Task>? onSave) => @<text>
+        <div class="shenasname-modal-backdrop" @onclick="() => close()"></div>
+        <div class="shenasname-modal" @onclick="() => close()">
+            <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+                <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold">@title</h5>
+                        <button type="button" class="btn-close" @onclick="() => close()"></button>
+                    </div>
+                    <div class="modal-body">@body</div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-label-secondary btn-sm" @onclick="() => close()">انصراف</button>
+                        @if (onSave is not null)
+                        {
+                            <button type="button" class="btn btn-primary btn-sm" disabled="@_busy" @onclick="() => onSave()"><i class="ti ti-device-floppy me-1"></i>ذخیره</button>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </text>;
+}

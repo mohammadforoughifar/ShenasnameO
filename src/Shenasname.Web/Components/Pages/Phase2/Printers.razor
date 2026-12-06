@@ -1,0 +1,6 @@
+@page "/printers"
+@attribute [Authorize(Policy = AppPermissions.ViewPrinters)]
+
+<PageTitle>مدیریت پرینترها</PageTitle>
+
+<PhaseRoadmap Title="مدیریت پرینترها" Icon="ti-printer" Policy="@AppPermissions.ViewPrinters" BoundFields="6" />

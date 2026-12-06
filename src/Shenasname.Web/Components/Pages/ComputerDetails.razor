@@ -1,0 +1,550 @@
+@page "/computer/{Id:int}"
+@attribute [Authorize(Policy = AppPermissions.ViewComputers)]
+@inject IComputerService ComputerService
+@inject IRemoteControlService RemoteControl
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>@(_pc is null ? "شناسنامه سیستم" : $"شناسنامه فنی و مانیتورینگ: {_pc.MachineName}")</PageTitle>
+
+@if (_loading)
+{
+    <div class="text-center p-5" dir="rtl">
+        <div class="spinner-border text-primary" role="status"><span class="visually-hidden">در حال بارگذاری...</span></div>
+        <p class="mt-3 text-muted">در حال فراخوانی مشخصات کامل سخت‌افزار، نرم‌افزار، سوابق و وضعیت امنیتی...</p>
+    </div>
+}
+else if (_pc is null)
+{
+    <div class="alert alert-danger text-center p-4" dir="rtl">
+        <h5>سیستم مورد نظر در پایگاه داده شناسایی نشد!</h5>
+        <a href="/computers" class="btn btn-primary mt-2">بازگشت به لیست</a>
+    </div>
+}
+else
+{
+    var pc = _pc;
+    var online = IsOnline(pc);
+    var sec = pc.Security;
+    var score = sec?.Score ?? 0;
+    var deficiencies = BuildDeficiencies(sec);
+
+    <div dir="rtl">
+        <!-- Header bar -->
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <h4 class="fw-bold mb-0 text-dark">شناسنامه فنی و مانیتورینگ: <span class="text-primary ltr d-inline-block">@pc.MachineName</span></h4>
+                        <span class="badge @(online ? "bg-label-success" : "bg-label-secondary") px-3 py-2">
+                            <span class="online-dot @(online ? "bg-success" : "bg-secondary") me-1"></span>@(online ? "آنلاین" : "آفلاین")
+                        </span>
+                    </div>
+                    <div class="text-muted small mt-2">
+                        <span class="font-monospace ltr d-inline-block fw-bold">@pc.IPv4Address</span>
+                        <span class="mx-2">|</span>
+                        آخرین بروزرسانی وضعیت: <strong>@pc.LastSeenAtUtc.ToPersianDateTime()</strong>
+                        (@pc.LastSeenAtUtc.ToRelativePersian())
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <AuthorizeView Policy="@AppPermissions.ManageComputers">
+                        <div class="dropdown">
+                            <button type="button" class="btn btn-danger btn-sm dropdown-toggle shadow-xs" data-bs-toggle="dropdown" disabled="@_remoteBusy">
+                                @if (_remoteBusy)
+                                {
+                                    <span class="spinner-border spinner-border-sm me-1"></span><span>در حال ارسال...</span>
+                                }
+                                else
+                                {
+                                    <i class="ti ti-terminal-2 me-1"></i><span>فرمان‌های کنترلی سیستم</span>
+                                }
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li><button type="button" class="dropdown-item small" @onclick='() => ConfirmRemote("restart")'><i class="ti ti-refresh me-2 text-warning"></i>راه‌اندازی مجدد (Restart)</button></li>
+                                <li><button type="button" class="dropdown-item small" @onclick='() => ConfirmRemote("shutdown")'><i class="ti ti-power me-2 text-danger"></i>خاموش کردن (Shutdown)</button></li>
+                                <li><button type="button" class="dropdown-item small" @onclick='() => ConfirmRemote("logoff")'><i class="ti ti-logout me-2 text-info"></i>خروج کاربر (Logoff)</button></li>
+                                <li><button type="button" class="dropdown-item small" @onclick='() => ConfirmRemote("lock")'><i class="ti ti-lock me-2 text-dark"></i>قفل صفحه (Lock)</button></li>
+                            </ul>
+                        </div>
+                    </AuthorizeView>
+                    <a href="/computers/@pc.Id/rdp" class="btn btn-primary btn-sm shadow-xs"><i class="ti ti-screen-share me-1"></i> اتصال RDP</a>
+                    <button type="button" class="btn btn-label-dark btn-sm" @onclick='() => Nav.NavigateTo($"/computers?search={pc.MachineName}")'><i class="ti ti-barcode me-1"></i> برچسب</button>
+                    <a href="/computers" class="btn btn-outline-secondary btn-sm shadow-xs"><i class="ti ti-arrow-right me-1"></i> بازگشت به لیست</a>
+                </div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_actionMessage))
+        {
+            <div class="alert @(_actionSuccess ? "alert-success" : "alert-danger") alert-dismissible py-2 small shadow-xs" role="alert">
+                @_actionMessage
+                <button type="button" class="btn-close" @onclick="() => _actionMessage = null"></button>
+            </div>
+        }
+
+        <!-- Owner + Identity + Security summary -->
+        <div class="row g-3 mb-3">
+            <div class="col-12 col-lg-5">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <h6 class="fw-bold text-dark mb-3"><i class="ti ti-user-check text-primary me-1"></i>مالک و کاربر سازمانی</h6>
+                        <div class="d-flex align-items-center gap-3 mb-3">
+                            <div class="avatar avatar-lg bg-label-primary rounded-circle p-2"><i class="ti ti-user fs-3"></i></div>
+                            <div>
+                                <h5 class="fw-bold mb-1">@(pc.PersonnelFullName ?? "نامشخص / ثبت‌نشده در پرسنلی")</h5>
+                                <span class="badge bg-label-success px-2 py-1 small">وضعیت کاربری: @(pc.PersonnelCode is null ? "نامشخص" : "فعال سازمانی")</span>
+                            </div>
+                        </div>
+                        <div class="row g-2 small">
+                            <div class="col-6">
+                                <label class="text-muted d-block mb-1">کد پرسنلی</label>
+                                <strong class="ltr d-inline-block">@(pc.PersonnelCode ?? "ثبت‌نشده")</strong>
+                            </div>
+                            <div class="col-6">
+                                <label class="text-muted d-block mb-1">واحد سازمانی</label>
+                                <strong>@(pc.DepartmentName ?? "ثبت‌نشده")</strong>
+                            </div>
+                            <div class="col-6">
+                                <label class="text-muted d-block mb-1">کاربر لاگین‌کرده دامین</label>
+                                <span class="ltr d-inline-block font-monospace">@(pc.CurrentUser ?? "-")</span>
+                            </div>
+                            <div class="col-6">
+                                <label class="text-muted d-block mb-1">دامین</label>
+                                <span class="ltr d-inline-block">@(pc.Domain ?? "WORKGROUP")</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-lg-7">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h6 class="fw-bold text-dark mb-0"><i class="ti ti-shield-lock text-primary me-1"></i>وضعیت امنیتی کلاینت</h6>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="score-ring @ScoreText(score)">@score</span>
+                                <div>
+                                    <div class="fw-bold small @ScoreText(score)">@(score >= 80 ? "سالم و پایدار" : (score >= 60 ? "نیازمند بهبود" : "پرخطر"))</div>
+                                    <small class="text-muted" style="font-size: 0.68rem;">ارزیابی: @(sec?.EvaluatedAtUtc.ToPersianShortDateTime() ?? "-")</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            @SecCheck("آنتی‌ویروس", sec?.AntivirusEnabled == true, sec?.AntivirusName)
+                            @SecCheck("فایروال", sec?.FirewallEnabled == true, null)
+                            @SecCheck("UAC", sec?.UacEnabled == true, null)
+                            @SecCheck("BitLocker", sec?.BitLockerEnabled == true, null)
+                            @SecCheck("TPM", sec?.TpmEnabled == true, null)
+                            @SecCheck("SMBv1 غیرفعال", sec?.SmbV1Enabled == false, null)
+                        </div>
+                        @if (deficiencies.Count > 0)
+                        {
+                            <div class="table-responsive mt-2">
+                                <table class="table table-sm table-bordered mb-0 small">
+                                    <thead class="table-light">
+                                        <tr><th>عنوان نقص امنیتی</th><th>سطح ریسک</th><th>کسر امتیاز</th><th>شرح فنی</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var d in deficiencies)
+                                        {
+                                            <tr>
+                                                <td class="fw-semibold">@d.Title</td>
+                                                <td><span class="badge @(d.Penalty >= 15 ? "bg-label-danger" : "bg-label-warning")">@(d.Penalty >= 15 ? "بالا" : "متوسط")</span></td>
+                                                <td class="text-danger fw-bold">@d.Penalty-</td>
+                                                <td class="text-muted">@d.Desc</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="card border-0 shadow-sm">
+            <div class="card-header border-bottom pb-0">
+                <ul class="nav nav-pills flex-wrap gap-1 pb-2" role="tablist">
+                    @TabButton("hardware", "ti ti-cpu", "سخت‌افزار و قطعات")
+                    @TabButton("network", "ti ti-network", $"شبکه و اتصالات ({pc.NetworkAdapters.Count})")
+                    @TabButton("software", "ti ti-apps", $"نرم‌افزارها ({pc.Softwares.Count})")
+                    @TabButton("history", "ti ti-history", $"سوابق شناسنامه ({pc.AuditEntries.Count})")
+                    @TabButton("alerts", "ti ti-shield-exclamation", $"هشدار قطعات ({_alerts.Count})")
+                </ul>
+            </div>
+            <div class="card-body p-4">
+                @if (_activeTab == "hardware")
+                {
+                    <div class="row g-3 mb-4">
+                        @SpecCard("سیستم‌عامل", pc.OperatingSystem, "ti ti-brand-windows")
+                        @SpecCard("سازنده / مدل", $"{pc.Manufacturer} {pc.Model}", "ti ti-device-laptop")
+                        @SpecCard("پردازنده (CPU)", $"{pc.CpuName} ({pc.CpuCores} هسته)", "ti ti-cpu")
+                        @SpecCard("مادربرد / BIOS", $"{pc.MotherboardManufacturer} {pc.MotherboardProduct} — BIOS {pc.BiosVersion}", "ti ti-circuit-board")
+                    </div>
+
+                    <h6 class="fw-bold text-dark mb-2"><i class="ti ti-memory me-1 text-primary"></i>ماژول‌های حافظه RAM (مجموع @pc.TotalRamGB GB)</h6>
+                    <div class="table-responsive mb-4">
+                        <table class="table table-sm table-bordered table-hover align-middle small">
+                            <thead class="table-light"><tr><th>اسلات</th><th>ظرفیت</th><th>فرکانس</th><th>سازنده</th><th>پارت نامبر</th><th>سریال</th></tr></thead>
+                            <tbody>
+                                @foreach (var r in pc.Rams)
+                                {
+                                    <tr><td>@r.BankLabel</td><td class="fw-bold">@r.CapacityGB GB</td><td>@r.SpeedMHz MHz</td><td>@r.Manufacturer</td><td class="ltr text-end">@r.PartNumber</td><td class="ltr text-end">@r.SerialNumber</td></tr>
+                                }
+                                @if (pc.Rams.Count == 0) { <tr><td colspan="6" class="text-center text-muted py-3">اطلاعاتی ثبت نشده است.</td></tr> }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <h6 class="fw-bold text-dark mb-2"><i class="ti ti-device-sd-card me-1 text-primary"></i>دیسک‌ها و سلامت ذخیره‌ساز (SMART)</h6>
+                    <div class="table-responsive mb-4">
+                        <table class="table table-sm table-bordered table-hover align-middle small">
+                            <thead class="table-light"><tr><th>مدل هارد / SSD</th><th>ظرفیت</th><th>رابط</th><th>شماره سریال</th><th>سلامت</th><th>دمای کاری</th><th>فضای آزاد</th><th>وضعیت SMART</th></tr></thead>
+                            <tbody>
+                                @foreach (var d in pc.Disks)
+                                {
+                                    <tr>
+                                        <td class="fw-semibold">@d.Model <span class="badge bg-label-secondary">@(d.IsSsd ? "SSD" : "HDD")</span></td>
+                                        <td>@d.SizeGB GB</td><td>@d.InterfaceType</td><td class="ltr text-end">@d.SerialNumber</td>
+                                        <td>
+                                            @if (d.HealthPercent.HasValue)
+                                            {
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <div class="progress flex-grow-1" style="height: 6px; min-width: 50px;">
+                                                        <div class="progress-bar @(d.HealthPercent >= 80 ? "bg-success" : (d.HealthPercent >= 60 ? "bg-warning" : "bg-danger"))" style="width: @(d.HealthPercent)%"></div>
+                                                    </div>
+                                                    <span>@d.HealthPercent٪</span>
+                                                </div>
+                                            }
+                                            else { <span>-</span> }
+                                        </td>
+                                        <td>@(d.TemperatureC.HasValue ? $"{d.TemperatureC}°C" : "-")</td>
+                                        <td>@(d.FreePercent.HasValue ? $"{d.FreePercent}٪" : "-")</td>
+                                        <td><span class="badge @(d.SmartStatus == "Healthy" ? "bg-label-success" : "bg-label-danger")">@d.SmartStatus</span></td>
+                                    </tr>
+                                }
+                                @if (pc.Disks.Count == 0) { <tr><td colspan="8" class="text-center text-muted py-3">اطلاعاتی ثبت نشده است.</td></tr> }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-12 col-lg-4">
+                            <h6 class="fw-bold text-dark mb-2">کارت گرافیک (GPU)</h6>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-bordered small mb-0">
+                                    <thead class="table-light"><tr><th>نام کارت گرافیک</th><th>VRAM</th><th>درایور</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var g in pc.Gpus)
+                                        {
+                                            <tr><td>@g.Name</td><td>@(g.VideoMemoryGB.HasValue ? $"{g.VideoMemoryGB} GB" : "Onboard")</td><td class="ltr text-end">@g.DriverVersion</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-4">
+                            <h6 class="fw-bold text-dark mb-2">مانیتورها</h6>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-bordered small mb-0">
+                                    <thead class="table-light"><tr><th>مدل</th><th>سازنده</th><th>سریال</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var m in pc.Monitors)
+                                        {
+                                            <tr><td>@m.Model</td><td>@m.Manufacturer</td><td class="ltr text-end">@m.SerialNumber</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-4">
+                            <h6 class="fw-bold text-dark mb-2">تجهیزات جانبی</h6>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-bordered small mb-0">
+                                    <thead class="table-light"><tr><th>نوع</th><th>نام دستگاه</th><th>وضعیت</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var p in pc.Peripherals)
+                                        {
+                                            <tr><td>@p.DeviceType</td><td>@p.DeviceName</td><td>@p.Status</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                }
+                else if (_activeTab == "network")
+                {
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover align-middle small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>نوع اتصال</th><th>نام آداپتور / سخت‌افزار</th><th>سرعت اتصال</th>
+                                    <th>آدرس IP (IPv4)</th><th>آدرس MAC</th><th>DHCP</th><th>وضعیت</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var n in pc.NetworkAdapters)
+                                {
+                                    <tr>
+                                        <td><span class="badge @(n.IsWifi ? "bg-label-info" : "bg-label-primary")"><i class="ti @(n.IsWifi ? "ti-wifi" : "ti-plug") me-1"></i>@(n.IsWifi ? "Wi-Fi" : "کابل شبکه")</span></td>
+                                        <td class="fw-semibold">@n.Name</td>
+                                        <td>@(n.SpeedMbps.HasValue ? $"{n.SpeedMbps} Mbps" : "-")</td>
+                                        <td class="font-monospace ltr text-end">@n.IpAddress</td>
+                                        <td class="font-monospace ltr text-end">@n.MacAddress</td>
+                                        <td>@(n.IsDhcp ? "فعال" : "دستی (Static)")</td>
+                                        <td><span class="badge @(n.Status == "Up" ? "bg-label-success" : "bg-label-secondary")">@n.Status</span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(pc.WifiIPv4Address))
+                    {
+                        <div class="alert alert-info py-2 small mt-3 mb-0"><i class="ti ti-wifi me-1"></i>آدرس Wi-Fi ثبت‌شده: <code>@pc.WifiIPv4Address</code></div>
+                    }
+                }
+                else if (_activeTab == "software")
+                {
+                    <div class="row g-2 align-items-center mb-3">
+                        <div class="col-12 col-md-5">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-light">جستجوی نرم‌افزار...</span>
+                                <input type="text" class="form-control" @bind="_softwareSearch" @bind:event="oninput" placeholder="نام نرم‌افزار یا تولیدکننده" />
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-7 text-md-end text-muted small">
+                            @FilteredSoftware.Count() نرم‌افزار از مجموع @pc.Softwares.Count
+                        </div>
+                    </div>
+                    <div class="table-responsive" style="max-height: 480px;">
+                        <table class="table table-sm table-striped table-hover align-middle small">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width: 55px;" class="text-center">#</th>
+                                    <th>نام نرم‌افزار</th><th>نسخه (Version)</th>
+                                    <th>تولیدکننده (Publisher)</th><th>تاریخ نصب</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @{ var idx = 0; }
+                                @foreach (var sw in FilteredSoftware)
+                                {
+                                    idx++;
+                                    <tr>
+                                        <td class="text-center text-muted">@idx</td>
+                                        <td class="fw-semibold">@sw.Name</td>
+                                        <td class="ltr text-end">@sw.Version</td>
+                                        <td>@sw.Publisher</td>
+                                        <td class="ltr text-end">@sw.InstallDate</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else if (_activeTab == "history")
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover table-bordered align-middle small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 150px;">تاریخ و ساعت</th><th style="width: 110px;">نوع تغییر</th>
+                                    <th>شرح عملیات / ارتقا</th><th>مقدار قبلی</th><th>مقدار جدید</th><th>مجری</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var h in pc.AuditEntries.OrderByDescending(x => x.PerformedAtUtc))
+                                {
+                                    <tr>
+                                        <td class="text-nowrap">@h.PerformedAtUtc.ToPersianShortDateTime()</td>
+                                        <td><span class="badge bg-label-info">@h.Category</span></td>
+                                        <td class="fw-semibold">@h.Title</td>
+                                        <td class="text-muted">@h.OldValue</td>
+                                        <td class="text-dark">@h.NewValue</td>
+                                        <td>@h.PerformedBy</td>
+                                    </tr>
+                                }
+                                @if (pc.AuditEntries.Count == 0) { <tr><td colspan="6" class="text-center text-muted py-4">سابقه‌ای ثبت نشده است.</td></tr> }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else if (_activeTab == "alerts")
+                {
+                    @if (_alerts.Count == 0)
+                    {
+                        <div class="text-center text-muted py-4 small"><i class="ti ti-circle-check fs-1 text-success d-block mb-2"></i>هیچ هشدار جابه‌جایی قطعه‌ای برای این سیستم ثبت نشده است.</div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered align-middle small">
+                                <thead class="table-light"><tr><th>زمان تشخیص</th><th>قطعه</th><th>مشخصات</th><th>نوع رویداد</th><th>وضعیت</th><th>بررسی‌کننده</th></tr></thead>
+                                <tbody>
+                                    @foreach (var a in _alerts)
+                                    {
+                                        <tr>
+                                            <td>@a.DetectedAtUtc.ToPersianShortDateTime()</td>
+                                            <td>@a.ComponentType</td>
+                                            <td>@a.ComponentDisplayName</td>
+                                            <td>@(a.MovementType == "Moved" ? $"جابه‌جایی به {a.TargetMachineName}" : "جداسازی از سیستم")</td>
+                                            <td><span class="badge @(a.Status == "Pending" ? "bg-label-warning" : (a.Status == "Approved" ? "bg-label-success" : "bg-label-danger"))">@a.Status</span></td>
+                                            <td>@a.ReviewedBy</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@* Remote action confirmation *@
+@if (_pendingAction is not null && _pc is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _pendingAction = null"></div>
+    <div class="shenasname-modal" @onclick="() => _pendingAction = null">
+        <div class="modal-dialog modal-dialog-centered modal-sm" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-body text-center p-4">
+                    <i class="ti ti-alert-triangle text-warning fs-1 d-block mb-2"></i>
+                    <h5 class="fw-bold">تایید ارسال فرمان کنترلی</h5>
+                    <p class="text-muted small">
+                        آیا از اجرای دستور <strong>@ActionTitle(_pendingAction)</strong> روی سیستم
+                        <strong class="ltr">@_pc.MachineName</strong> (@_pc.IPv4Address) اطمینان دارید؟
+                    </p>
+                    <div class="d-flex justify-content-center gap-2 mt-3">
+                        <button type="button" class="btn btn-label-secondary" @onclick="() => _pendingAction = null">انصراف</button>
+                        <button type="button" class="btn btn-danger" disabled="@_remoteBusy" @onclick="ExecuteRemoteAsync">تایید و ارسال</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@inject NavigationManager Nav
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private Computer? _pc;
+    private IReadOnlyList<HardwareAlert> _alerts = [];
+    private bool _loading = true;
+    private bool _canSeeAlerts;
+    private string _activeTab = "hardware";
+    private string? _softwareSearch;
+    private string? _pendingAction;
+    private bool _remoteBusy;
+    private string? _actionMessage;
+    private bool _actionSuccess;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _pc = await ComputerService.GetDetailsAsync(Id);
+        _canSeeAlerts = await CurrentUser.HasPermissionAsync(AppPermissions.ViewHardwareAlerts);
+        if (_canSeeAlerts)
+            _alerts = await ComputerService.GetHardwareAlertsAsync(Id);
+        _loading = false;
+    }
+
+    private IEnumerable<InstalledSoftware> FilteredSoftware =>
+        (_pc?.Softwares ?? Enumerable.Empty<InstalledSoftware>())
+        .Where(s => string.IsNullOrWhiteSpace(_softwareSearch) ||
+                    s.Name.Contains(_softwareSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    (s.Publisher?.Contains(_softwareSearch.Trim(), StringComparison.OrdinalIgnoreCase) ?? false))
+        .OrderBy(s => s.Name);
+
+    private void ConfirmRemote(string action) => _pendingAction = action;
+
+    private async Task ExecuteRemoteAsync()
+    {
+        if (_pendingAction is null || _pc is null) return;
+        _remoteBusy = true;
+        var action = _pendingAction;
+        _pendingAction = null;
+        try
+        {
+            var result = await RemoteControl.ExecuteAsync(_pc.Id, action);
+            _actionSuccess = result.Success;
+            _actionMessage = result.Success ? $"✅ {result.Message}" : $"❌ {result.Message}";
+            _pc = await ComputerService.GetDetailsAsync(Id);
+        }
+        finally { _remoteBusy = false; }
+    }
+
+    private RenderFragment TabButton(string key, string icon, string title) => __builder =>
+    {
+        <li class="nav-item">
+            <button type="button" class="nav-link @(_activeTab == key ? "active" : "")" @onclick="() => _activeTab = key">
+                <i class="ti @icon me-1"></i>@title
+            </button>
+        </li>
+    };
+
+    private RenderFragment SpecCard(string label, string? value, string icon) => __builder =>
+    {
+        <div class="col-12 col-md-6 col-xl-3">
+            <div class="border rounded-3 p-3 bg-light h-100">
+                <div class="text-muted small mb-1"><i class="ti @icon me-1 text-primary"></i>@label</div>
+                <div class="fw-bold small text-dark">@(string.IsNullOrWhiteSpace(value) ? "-" : value)</div>
+            </div>
+        </div>
+    };
+
+    private RenderFragment SecCheck(string label, bool ok, string? subtitle) => __builder =>
+    {
+        <div class="col-6 col-md-4">
+            <div class="border rounded-3 px-2 py-1 small d-flex align-items-center gap-2 @(ok ? "bg-label-success" : "bg-label-danger")">
+                <i class="ti @(ok ? "ti-circle-check" : "ti-circle-x") fs-5"></i>
+                <div>
+                    <div class="fw-bold">@label</div>
+                    @if (!string.IsNullOrWhiteSpace(subtitle))
+                    {
+                        <div style="font-size: 0.66rem;">@subtitle</div>
+                    }
+                </div>
+            </div>
+        </div>
+    };
+
+    private sealed record Deficiency(string Title, int Penalty, string Desc);
+
+    private static List<Deficiency> BuildDeficiencies(ComputerSecurityStatus? s)
+    {
+        var list = new List<Deficiency>();
+        if (s is null)
+        {
+            list.Add(new("عدم دریافت گزارش امنیتی", 100, "Agent هنوز وضعیت امنیتی این سیستم را گزارش نکرده است."));
+            return list;
+        }
+        if (!s.AntivirusEnabled) list.Add(new("آنتی‌ویروس غیرفعال", 25, "محافظت بلادرنگ آنتی‌ویروس روی سیستم خاموش است."));
+        else if (!s.AntivirusUpToDate) list.Add(new("آنتی‌ویروس به‌روز نیست", 10, "دیتابیس امضای ویروس‌ها قدیمی است."));
+        if (!s.FirewallEnabled) list.Add(new("فایروال خاموش", 20, "Windows Firewall روی پروفایل‌های شبکه غیرفعال است."));
+        if (!s.UacEnabled) list.Add(new("UAC غیرفعال", 15, "کنترل حساب کاربری برای ارتقای سطح دسترسی خاموش است."));
+        if (s.SmbV1Enabled) list.Add(new("پروتکل ناامن SMBv1", 15, "پروتکل منسوخ و آسیب‌پذیر SMBv1 فعال است."));
+        if (s.GuestAccountEnabled) list.Add(new("حساب Guest فعال", 10, "امکان ورود مهمان بدون احراز هویت سازمانی باز است."));
+        if (!s.BitLockerEnabled) list.Add(new("رمزنگاری دیسک خاموش", 5, "درایو سیستم‌عامل با BitLocker رمزنگاری نشده است."));
+        if (s.VpnAdapterDetected) list.Add(new("آداپتور VPN شناسایی شد", 10, "نرم‌افزار یا آداپتور شبکه خصوصی مجازی روی کلاینت فعال است."));
+        return list;
+    }
+
+    private static bool IsOnline(Computer pc) => (DateTime.UtcNow - pc.LastSeenAtUtc).TotalMinutes <= 15;
+    private static string ScoreText(int s) => s >= 80 ? "text-success" : (s >= 60 ? "text-warning" : "text-danger");
+    private static string ActionTitle(string action) => action switch
+    {
+        "restart" => "راه‌اندازی مجدد (Restart)",
+        "shutdown" => "خاموش کردن (Shutdown)",
+        "logoff" => "خروج کاربر (Logoff)",
+        "lock" => "قفل صفحه (Lock)",
+        _ => action
+    };
+}

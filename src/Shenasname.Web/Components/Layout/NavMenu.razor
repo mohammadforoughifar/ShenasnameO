@@ -1,0 +1,84 @@
+<ul class="menu-inner py-1 sidebar-scrollable-list">
+    <AuthorizeView Policy="@AppPermissions.ViewDashboard">
+        <li class="menu-item">
+            <NavLink class="menu-link" href="/" Match="NavLinkMatch.All">
+                <i class="menu-icon tf-icons ti ti-smart-home"></i>
+                <div>داشبورد اصلی</div>
+            </NavLink>
+        </li>
+    </AuthorizeView>
+
+    <AuthorizeView Policy="@AppPermissions.ViewCalendar">
+        <li class="menu-item">
+            <NavLink class="menu-link" href="/smart-calendar">
+                <i class="menu-icon tf-icons ti ti-calendar-event text-warning"></i>
+                <div>تقویم و مدیریت تسک‌ها</div>
+            </NavLink>
+        </li>
+    </AuthorizeView>
+
+    <MenuSection AnyOf="@(new[] { AppPermissions.ViewComputers, AppPermissions.ViewClientIntelligence, AppPermissions.ViewHardwareAlerts, AppPermissions.ViewSoftwareLicenses, AppPermissions.ViewNetworkRadar })">
+        <HeaderContent>کلاینت‌ها و شبکه</HeaderContent>
+        <ChildContent>
+            <MenuLink Href="/computers" Policy="@AppPermissions.ViewComputers" Icon="ti ti-devices" Text="شناسنامه سیستم‌ها" />
+            <MenuLink Href="/client-intelligence" Policy="@AppPermissions.ViewClientIntelligence" Icon="ti ti-brain text-warning" Text="بررسی هوشمند سیستم‌ها" />
+            <MenuLink Href="/hardware-alerts" Policy="@AppPermissions.ViewHardwareAlerts" Icon="ti ti-shield-exclamation text-danger" Text="هشدار جابه‌جایی و تحویل" />
+            <MenuLink Href="/software-licenses" Policy="@AppPermissions.ViewSoftwareLicenses" Icon="ti ti-license text-info" Text="لایسنس نرم‌افزارها" />
+            <MenuLink Href="/network-radar" Policy="@AppPermissions.ViewNetworkRadar" Icon="ti ti-radar-2 text-primary" Text="رادار شبکه (آنلاین/ناشناس)" />
+        </ChildContent>
+    </MenuSection>
+
+    <MenuSection AnyOf="@(new[] { AppPermissions.ViewDatacenter, AppPermissions.ViewVault, AppPermissions.ViewSecurityCenter, AppPermissions.ViewSophos, AppPermissions.ViewIpam, AppPermissions.ViewHardwareReports, AppPermissions.ViewPrinters, AppPermissions.ViewVoip, AppPermissions.ViewLifecycle })">
+        <HeaderContent>مرکز داده و مجازی‌سازی</HeaderContent>
+        <ChildContent>
+            <MenuLink Href="/datacenter" Policy="@AppPermissions.ViewDatacenter" Icon="ti ti-server-2 text-info" Text="ESXi و سرویس‌ها" />
+            <MenuLink Href="/infrastructure-vault" Policy="@AppPermissions.ViewVault" Icon="ti ti-key text-warning" Text="مدیریت رمزهای عبور" />
+            <MenuLink Href="/security-policies" Policy="@AppPermissions.ViewSecurityCenter" Icon="ti ti-shield-cog text-danger" Text="قوانین سفارشی امنیت و DLP" />
+            <MenuLink Href="/sophos-monitor" Policy="@AppPermissions.ViewSophos" Icon="ti ti-shield-lock text-info" Text="فایروال‌های Sophos" />
+            <MenuLink Href="/ip-management" Policy="@AppPermissions.ViewIpam" Icon="ti ti-network" Text="مدیریت آی‌پی‌ها" />
+            <MenuLink Href="/hardware-health" Policy="@AppPermissions.ViewHardwareReports" Icon="ti ti-shield-bolt text-danger" Text="سلامت سخت‌افزار و دیسک" />
+            <MenuLink Href="/security-center" Policy="@AppPermissions.ViewSecurityCenter" Icon="ti ti-shield-lock" Text="مدیریت امنیت کلاینت‌ها" />
+            <MenuLink Href="/printers" Policy="@AppPermissions.ViewPrinters" Icon="ti ti-printer" Text="مدیریت پرینترها" />
+            <MenuLink Href="/voip" Policy="@AppPermissions.ViewVoip" Icon="ti ti-phone-call" Text="تلفن‌های VoIP" />
+            <MenuLink Href="/it-lifecycle-forecast" Policy="@AppPermissions.ViewLifecycle" Icon="ti ti-activity-heartbeat" Text="پیش‌بینی استهلاک ها" />
+        </ChildContent>
+    </MenuSection>
+
+    <MenuSection AnyOf="@(new[] { AppPermissions.ViewCctv, AppPermissions.ViewCctvDiscovery, AppPermissions.ViewSwitches, AppPermissions.ViewMikrotik, AppPermissions.ViewTopology })">
+        <HeaderContent>نظارت تصویری و زیرساخت</HeaderContent>
+        <ChildContent>
+            <MenuLink Href="/cameras" Policy="@AppPermissions.ViewCctv" Icon="ti ti-video" Text="مدیریت دوربین‌ها" />
+            <MenuLink Href="/customs-cameras" Policy="@AppPermissions.ViewCctv" Icon="ti ti-building-castle" Text="دوربین‌های گمرک" />
+            <MenuLink Href="/cctv-discovery" Policy="@AppPermissions.ViewCctvDiscovery" Icon="ti ti-radar text-info" Text="اسکن دوربین ها" />
+            <MenuLink Href="/nvrs" Policy="@AppPermissions.ViewCctv" Icon="ti ti-server" Text="تجهیزات ذخیره‌ساز (NVR)" />
+            <MenuLink Href="/switches" Policy="@AppPermissions.ViewSwitches" Icon="ti ti-switch-3" Text="سوئیچ‌های شبکه" />
+            <MenuLink Href="/mikrotik-antennas" Policy="@AppPermissions.ViewMikrotik" Icon="ti ti-access-point text-warning" Text="آنتن‌های میکروتیک" />
+            <MenuLink Href="/network-topology" Policy="@AppPermissions.ViewTopology" Icon="ti ti-sitemap" Text="توپولوژی شبکه" />
+            <MenuLink Href="/interactive-map" Policy="@AppPermissions.ViewTopology" Icon="ti ti-map-2 text-primary" Text="نقشه تعاملی کارخانه" />
+        </ChildContent>
+    </MenuSection>
+
+    <MenuSection AnyOf="@(new[] { AppPermissions.ViewUps })">
+        <HeaderContent>زیرساخت و تغذیه</HeaderContent>
+        <ChildContent>
+            <MenuLink Href="/ups-devices" Policy="@AppPermissions.ViewUps" Icon="ti ti-plug" Text="دستگاه‌های UPS" />
+            <MenuLink Href="/ups-batteries" Policy="@AppPermissions.ViewUps" Icon="ti ti-battery-charging" Text="باتری‌های UPS" />
+        </ChildContent>
+    </MenuSection>
+
+    <MenuSection AnyOf="@(new[] { AppPermissions.ViewOrgDirectory, AppPermissions.ViewAuditLogs, AppPermissions.ManageUsers })">
+        <HeaderContent>مدیریت سطوح دسترسی</HeaderContent>
+        <ChildContent>
+            <MenuLink Href="/org-directory" Policy="@AppPermissions.ViewOrgDirectory" Icon="ti ti-address-book text-info" Text="مدیریت پرسنل" />
+            <MenuLink Href="/audit-logs" Policy="@AppPermissions.ViewAuditLogs" Icon="ti ti-history text-secondary" Text="گزارش وقایع و لاگ‌ها" />
+            <li class="menu-item" style="margin-bottom: 60px;">
+                <AuthorizeView Policy="@AppPermissions.ManageUsers">
+                    <NavLink class="menu-link" href="/users">
+                        <i class="menu-icon tf-icons ti ti-users"></i>
+                        <div>مدیریت دسترسی‌ها</div>
+                    </NavLink>
+                </AuthorizeView>
+            </li>
+        </ChildContent>
+    </MenuSection>
+</ul>

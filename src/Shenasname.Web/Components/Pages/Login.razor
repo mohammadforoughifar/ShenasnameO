@@ -1,0 +1,92 @@
+@page "/login"
+@layout EmptyLayout
+@attribute [AllowAnonymous]
+@inject NavigationManager Navigation
+@inject IConfiguration Config
+
+<PageTitle>ورود به سامانه شناسنامه تجهیزات</PageTitle>
+
+<div class="d-flex min-vh-100 justify-content-center align-items-center bg-light p-3" dir="rtl">
+    <div class="card shadow-sm border-0 w-100" style="max-width: 430px; border-radius: 12px;">
+        <div class="card-body p-4 p-sm-5">
+            <div class="text-center mb-4">
+                <div class="avatar avatar-lg bg-label-primary mx-auto mb-3" style="width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+                    <i class="ti ti-devices text-primary" style="font-size: 32px;"></i>
+                </div>
+                <h4 class="fw-bold mb-1">سامانه جامع فناوری اطلاعات و ارتباطات</h4>
+                <p class="text-muted small">@(_isDemo ? "ورود به محیط نمایشی سامانه" : "احراز هویت سازمانی (دامین)")</p>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="alert alert-danger py-2 small d-flex align-items-center mb-3" role="alert">
+                    <i class="ti ti-alert-circle me-2 fs-5"></i>
+                    <div>@_error</div>
+                </div>
+            }
+
+            <form action="/account/login" method="post">
+                <AntiforgeryToken />
+                <input type="hidden" name="ReturnUrl" value="@_returnUrl" />
+
+                <div class="mb-3">
+                    <label class="form-label text-muted small fw-semibold" for="login-username">کد پرسنلی / نام کاربری دامین</label>
+                    <div class="input-group">
+                        <span class="input-group-text"><i class="ti ti-user"></i></span>
+                        <input type="text" id="login-username" name="Username" class="form-control text-start" dir="ltr"
+                               placeholder="@(_isDemo ? "admin" : "مثال: 822230")" required autofocus autocomplete="username" maxlength="128" />
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <label class="form-label text-muted small fw-semibold" for="login-password">@(_isDemo ? "کلمه عبور" : "کلمه عبور ویندوز")</label>
+                    <div class="input-group">
+                        <span class="input-group-text"><i class="ti ti-lock"></i></span>
+                        <input type="@(_showPassword ? "text" : "password")" id="login-password" name="Password" class="form-control text-start" dir="ltr"
+                               placeholder="••••••••" required autocomplete="current-password" maxlength="256" />
+                        <button type="button" class="input-group-text" @onclick="() => _showPassword = !_showPassword" tabindex="-1" title="نمایش/مخفی کردن رمز">
+                            <i class="ti @(_showPassword ? "ti-eye-off" : "ti-eye")"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary w-100 py-2 fw-bold shadow-xs">
+                    <i class="ti ti-login me-1"></i> ورود به سامانه
+                </button>
+            </form>
+
+            @if (_isDemo)
+            {
+                <div class="alert alert-warning border-0 py-2 px-3 small mt-4 mb-0" style="font-size: 0.75rem;">
+                    <div class="fw-bold mb-1"><i class="ti ti-info-circle me-1"></i>حساب‌های آزمایشی حالت دمو:</div>
+                    <div class="d-flex justify-content-between ltr"><code>admin / Admin@12345</code></div>
+                    <div class="text-muted mt-1" style="font-size: 0.7rem;">حساب‌های <code>noc</code>، <code>vaultadmin</code> و <code>viewer</code> (با پسورد <code>Role@12345</code> متناظر: <code>Noc@12345</code>، <code>Vault@12345</code>، <code>Viewer@12345</code>) برای تست سطوح دسترسی آماده‌اند.</div>
+                </div>
+            }
+            else
+            {
+                <div class="text-center mt-4">
+                    <small class="text-muted">ارتباط امن با دامین کنترلر: <code>@Config["ActiveDirectory:Domain"]</code></small>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private bool _isDemo;
+    private bool _showPassword;
+    private string? _error;
+    private string _returnUrl = "/";
+
+    protected override void OnInitialized()
+    {
+        _isDemo = string.Equals(Config["App:Mode"], "Demo", StringComparison.OrdinalIgnoreCase);
+        var uri = new Uri(Navigation.Uri);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        _error = query["error"];
+        var ru = query["returnUrl"];
+        if (!string.IsNullOrWhiteSpace(ru) && ru.StartsWith('/') && !ru.StartsWith("//") && !ru.Contains('\\'))
+            _returnUrl = ru;
+    }
+}

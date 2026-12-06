@@ -1,0 +1,11 @@
+@page "/departments"
+@page "/departments/{DepartmentName}"
+@attribute [Authorize(Policy = AppPermissions.ViewOrgDirectory)]
+
+<PageTitle>لایوت واحدها و دارایی‌ها</PageTitle>
+
+<PhaseRoadmap Title="@(string.IsNullOrEmpty(DepartmentName) ? "لایوت واحدها و دارایی‌ها" : $"دارایی‌های واحد {DepartmentName}")" Icon="ti-sitemap" Policy="@AppPermissions.ViewOrgDirectory" BoundFields="12" />
+
+@code {
+    [Parameter] public string? DepartmentName { get; set; }
+}

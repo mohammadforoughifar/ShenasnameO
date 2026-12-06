@@ -1,0 +1,194 @@
+@page "/hardware-alerts"
+@attribute [Authorize(Policy = AppPermissions.ViewHardwareAlerts)]
+@inject IComputerService ComputerService
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>هشدار جابه‌جایی و تحویل قطعات</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><span class="text-muted fw-light">کلاینت‌ها و شبکه /</span> هشدار جابه‌جایی و تحویل قطعات</h4>
+            <p class="text-muted small mb-0">بررسی و تایید تغییرات سخت‌افزاری شناسایی‌شده توسط Agent شناسنامه</p>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm @(_statusFilter == "Pending" ? "btn-warning" : "btn-outline-warning")" @onclick='() => SetFilter("Pending")'>در انتظار بررسی (@PendingCount)</button>
+            <button type="button" class="btn btn-sm @(_statusFilter == "All" ? "btn-primary" : "btn-outline-primary")" @onclick='() => SetFilter("All")'>همه سوابق</button>
+            <button type="button" class="btn btn-sm btn-label-secondary" @onclick="LoadAsync"><i class="ti ti-refresh"></i></button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+    }
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-0">
+            @if (_loading)
+            {
+                <div class="text-center py-5 text-muted"><span class="spinner-border text-primary"></span></div>
+            }
+            else if (Filtered.Count == 0)
+            {
+                <div class="text-center py-5 text-muted">
+                    <i class="ti ti-shield-check fs-1 text-success d-block mb-2"></i>
+                    هیچ هشداری در این وضعیت وجود ندارد.
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 small">
+                        <thead class="table-light">
+                            <tr>
+                                <th>زمان تشخیص</th>
+                                <th>سیستم مبدأ</th>
+                                <th>سیستم مقصد</th>
+                                <th>قطعه</th>
+                                <th>نوع رویداد</th>
+                                <th>وضعیت</th>
+                                <th class="text-center" style="min-width: 180px;">عملیات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var a in Filtered)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="text-nowrap">@a.DetectedAtUtc.ToPersianShortDateTime()</div>
+                                        <small class="text-muted">@a.DetectedAtUtc.ToRelativePersian()</small>
+                                    </td>
+                                    <td>
+                                        @if (a.SourceComputerId.HasValue)
+                                        {
+                                            <a href="/computer/@a.SourceComputerId" class="fw-bold text-decoration-none ltr">@a.SourceMachineName</a>
+                                        }
+                                        else { <span class="ltr">@a.SourceMachineName</span> }
+                                    </td>
+                                    <td>
+                                        @if (a.TargetComputerId.HasValue)
+                                        {
+                                            <a href="/computer/@a.TargetComputerId" class="fw-bold text-decoration-none ltr">@a.TargetMachineName</a>
+                                        }
+                                        else { <span class="text-muted">—</span> }
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-label-primary mb-1">@a.ComponentType</span>
+                                        <div>@a.ComponentDisplayName</div>
+                                    </td>
+                                    <td>@(a.MovementType == "Moved" ? "جابه‌جایی بین سیستم‌ها" : (a.MovementType == "Removed" ? "جداسازی قطعه" : "افزودن قطعه"))</td>
+                                    <td>
+                                        <span class="badge @(a.Status == "Pending" ? "bg-label-warning" : (a.Status == "Approved" ? "bg-label-success" : "bg-label-danger"))">
+                                            @(a.Status == "Pending" ? "در انتظار" : (a.Status == "Approved" ? "تایید شده" : "رد شده"))
+                                        </span>
+                                        @if (!string.IsNullOrEmpty(a.ReviewedBy))
+                                        {
+                                            <div class="text-muted mt-1" style="font-size: 0.7rem;">توسط @a.ReviewedBy</div>
+                                        }
+                                    </td>
+                                    <td class="text-center">
+                                        @if (a.Status == "Pending" && _canApprove)
+                                        {
+                                            <div class="d-flex justify-content-center gap-1">
+                                                <button type="button" class="btn btn-xs btn-success px-2" @onclick="() => OpenReview(a, true)"><i class="ti ti-check me-1"></i>تایید</button>
+                                                <button type="button" class="btn btn-xs btn-outline-danger px-2" @onclick="() => OpenReview(a, false)"><i class="ti ti-x me-1"></i>رد</button>
+                                            </div>
+                                        }
+                                        else if (!string.IsNullOrEmpty(a.ReviewNotes))
+                                        {
+                                            <span class="text-muted" title="@a.ReviewNotes">@a.ReviewNotes</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@if (_reviewTarget is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _reviewTarget = null"></div>
+    <div class="shenasname-modal" @onclick="() => _reviewTarget = null">
+        <div class="modal-dialog modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">@(_reviewApprove ? "تایید" : "رد") هشدار @_reviewTarget.ComponentType — @_reviewTarget.SourceMachineName</h5>
+                    <button type="button" class="btn-close" @onclick="() => _reviewTarget = null"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">قطعه: <strong>@_reviewTarget.ComponentDisplayName</strong></p>
+                    <label class="form-label small fw-bold">یادداشت بررسی / شماره برگ تحویل (اختیاری)</label>
+                    <textarea class="form-control" rows="3" maxlength="500" @bind="_reviewNotes" placeholder="مثال: جابه‌جایی با هماهنگی واحد مالی و ثبت برگ تحویل ۱۴۰۵/..."></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" @onclick="() => _reviewTarget = null">انصراف</button>
+                    <button type="button" class="btn @(_reviewApprove ? "btn-success" : "btn-danger")" disabled="@_saving" @onclick="SubmitReviewAsync">ثبت نهایی</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<HardwareAlert> _alerts = [];
+    private bool _loading = true;
+    private bool _canApprove;
+    private string _statusFilter = "Pending";
+    private string? _message;
+    private bool _isError;
+    private HardwareAlert? _reviewTarget;
+    private bool _reviewApprove;
+    private string? _reviewNotes;
+    private bool _saving;
+
+    private int PendingCount => _alerts.Count(a => a.Status == "Pending");
+    private List<HardwareAlert> Filtered =>
+        (_statusFilter == "All" ? _alerts : _alerts.Where(a => a.Status == _statusFilter)).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canApprove = await CurrentUser.HasPermissionAsync(AppPermissions.ApproveHardwareAlerts);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _alerts = await ComputerService.GetHardwareAlertsAsync();
+        _loading = false;
+    }
+
+    private void SetFilter(string f) => _statusFilter = f;
+
+    private void OpenReview(HardwareAlert a, bool approve)
+    {
+        _reviewTarget = a;
+        _reviewApprove = approve;
+        _reviewNotes = null;
+    }
+
+    private async Task SubmitReviewAsync()
+    {
+        if (_reviewTarget is null) return;
+        _saving = true;
+        try
+        {
+            await ComputerService.ReviewHardwareAlertAsync(_reviewTarget.Id, _reviewApprove, _reviewNotes);
+            _message = _reviewApprove ? "جابه‌جایی قطعه تایید و در سوابق شناسنامه ثبت شد." : "هشدار رد شد.";
+            _isError = false;
+            _reviewTarget = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is not ForbiddenAccessException)
+        {
+            _message = "خطا در ثبت نظر بررسی.";
+            _isError = true;
+        }
+        finally { _saving = false; }
+    }
+}

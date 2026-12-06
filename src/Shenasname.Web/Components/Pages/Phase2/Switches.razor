@@ -1,0 +1,698 @@
+@page "/switches"
+@attribute [Authorize(Policy = AppPermissions.ViewSwitches)]
+@inject ISwitchService SwitchService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+
+<PageTitle>سوئیچ‌های شبکه</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-switch-3 text-primary me-2"></i>مدیریت سوئیچ‌های شبکه و ستون فقرات</h4>
+            <p class="text-muted small mb-0">پایش پورت‌ها، لینک‌های فیبر و مسی Uplink، مصرف برق PoE و پیمایش SNMPv2c / CDP-LLDP</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-label-success btn-sm" @onclick="ExportExcelAsync"><i class="ti ti-file-spreadsheet me-1"></i>خروجی اکسل</button>
+            @if (_canManage)
+            {
+                <button type="button" class="btn btn-label-info btn-sm" @onclick="() => _showImport = true"><i class="ti ti-upload me-1"></i>ویزارد ایمپورت اکسل</button>
+                <button type="button" class="btn btn-primary btn-sm" @onclick="() => OpenEdit(null)"><i class="ti ti-plus me-1"></i>افزودن سوئیچ</button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+    }
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">کل سوئیچ‌ها</span><h4 class="fw-bold mb-0 mt-1">@_all.Count</h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-primary"><i class="ti ti-switch-3"></i></span></span>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">آنلاین / آفلاین</span><h4 class="fw-bold mb-0 mt-1"><span class="text-success">@_all.Count(s => s.LastKnownOnline != false)</span> <small class="text-muted fs-6">/</small> <span class="text-danger">@_all.Count(s => s.LastKnownOnline == false)</span></h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-success"><i class="ti ti-activity"></i></span></span>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">Core / توزیع / دسترسی</span><h4 class="fw-bold mb-0 mt-1 fs-5">@_all.Count(s => s.SwitchRole == "Core") / @_all.Count(s => s.SwitchRole == "Distribution") / @_all.Count(s => s.SwitchRole == "Access")</h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-info"><i class="ti ti-hierarchy-3"></i></span></span>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">توان مصرفی PoE</span><h4 class="fw-bold mb-0 mt-1">@_all.Sum(s => s.PoeConsumedWatts ?? 0) <small class="fs-6 text-muted">/ @_all.Sum(s => s.PoeTotalBudgetWatts ?? 0) W</small></h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-warning"><i class="ti ti-bolt"></i></span></span>
+            </div></div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-transparent border-bottom py-3">
+            <div class="row g-2 align-items-center">
+                <div class="col-12 col-md-4">
+                    <h5 class="card-title mb-0 fw-bold">فهرست سوئیچ‌ها</h5>
+                </div>
+                <div class="col-8 col-md-5">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input class="form-control" placeholder="جستجوی کد، نام، IP، موقعیت یا مدل..." @bind="_search" @bind:event="oninput" @bind:after="ApplyFilter" />
+                    </div>
+                </div>
+                <div class="col-4 col-md-3">
+                    <select class="form-select form-select-sm" @bind="_roleFilter" @bind:after="ApplyFilter">
+                        <option value="">همه نقش‌ها</option>
+                        <option value="Core">هسته (Core)</option>
+                        <option value="Distribution">توزیع (Distribution)</option>
+                        <option value="Access">دسترسی (Access)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>سوئیچ / کد</th>
+                        <th>نقش و والد</th>
+                        <th class="ltr-cell">IP / MAC</th>
+                        <th>موقعیت / UPS</th>
+                        <th style="min-width: 130px;">پورت‌های فعال</th>
+                        <th style="min-width: 130px;">PoE / دما</th>
+                        <th>وضعیت</th>
+                        <th class="text-center" style="min-width: 210px;">عملیات</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_loading)
+                    {
+                        <tr><td colspan="8" class="text-center py-5"><span class="spinner-border spinner-border-sm text-primary"></span></td></tr>
+                    }
+                    else if (_filtered.Count == 0)
+                    {
+                        <tr><td colspan="8" class="text-center py-5 text-muted">سوئیچی یافت نشد.</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var s in _filtered)
+                        {
+                            var cascaded = IsCascadedOffline(s);
+                            <tr>
+                                <td>
+                                    <div class="fw-bold text-dark">@s.SwitchName</div>
+                                    <div class="d-flex align-items-center gap-1">
+                                        <span class="badge bg-label-secondary ltr">@s.SwitchCode</span>
+                                        <small class="text-muted">@s.Brand @s.Model</small>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="badge @RoleBadge(s.SwitchRole)">@RoleFa(s.SwitchRole)</span>
+                                    @if (!string.IsNullOrEmpty(s.ParentSwitchCode))
+                                    {
+                                        <div class="text-muted mt-1" style="font-size:.72rem">
+                                            <i class="ti ti-arrow-up-left me-1"></i>@s.ParentSwitchCode
+                                            @if (!string.IsNullOrEmpty(s.LocalUplinkPort)) { <span class="ltr">(@s.LocalUplinkPort)</span> }
+                                        </div>
+                                    }
+                                </td>
+                                <td class="ltr-cell font-monospace" style="font-size:.76rem">
+                                    <div class="text-primary fw-semibold">@(s.IpAddress ?? "—")</div>
+                                    <div class="text-muted">@(s.MacAddress ?? "—")</div>
+                                </td>
+                                <td>
+                                    <div>@s.Location</div>
+                                    @if (!string.IsNullOrEmpty(s.UpsCode)) { <small class="text-info"><i class="ti ti-bolt me-1"></i>@s.UpsCode</small> }
+                                </td>
+                                <td>
+                                    <div class="d-flex justify-content-between" style="font-size:.72rem">
+                                        <span>@(s.ActivePorts ?? 0) / @(s.TotalPorts ?? 24)</span>
+                                        @if (s.FiberPortsCount.HasValue) { <span class="text-primary">فیبر: @s.FiberPortsCount</span> }
+                                    </div>
+                                    <div class="progress mt-1" style="height:5px">
+                                        <div class="progress-bar bg-success" style="width:@PortPct(s)%"></div>
+                                    </div>
+                                </td>
+                                <td>
+                                    @if (s.PoeTotalBudgetWatts.HasValue)
+                                    {
+                                        <div style="font-size:.72rem"><i class="ti ti-bolt text-warning"></i> @s.PoeConsumedWatts / @s.PoeTotalBudgetWatts W</div>
+                                        <div class="progress mt-1" style="height:5px">
+                                            <div class="progress-bar bg-warning" style="width:@PoePct(s)%"></div>
+                                        </div>
+                                    }
+                                    else { <span class="text-muted">@(s.Temperature.HasValue ? $"{s.Temperature}°C" : "—")</span> }
+                                </td>
+                                <td>
+                                    @if (s.LastKnownOnline == false)
+                                    {
+                                        <span class="badge bg-label-danger"><span class="online-dot bg-danger me-1"></span>آفلاین (ریشه)</span>
+                                    }
+                                    else if (cascaded)
+                                    {
+                                        <span class="badge bg-label-warning"><i class="ti ti-unlink me-1"></i>قطع زنجیره‌ای</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-label-success"><span class="online-dot bg-success me-1"></span>آنلاین @(s.LastLatencyMs.HasValue ? $"({s.LastLatencyMs}ms)" : "")</span>
+                                    }
+                                    @if (s.LastSnmpScanUtc.HasValue)
+                                    {
+                                        <div class="text-muted mt-1" style="font-size:.68rem">SNMP: @s.LastSnmpScanUtc.Value.ToRelativePersian()</div>
+                                    }
+                                </td>
+                                <td class="text-center">
+                                    <div class="d-flex flex-wrap justify-content-center gap-1">
+                                        <button type="button" class="btn btn-xs btn-primary" @onclick="() => OpenPortPanelAsync(s)"><i class="ti ti-layout-grid me-1"></i>پنل پورت‌ها</button>
+                                        @if (_canManage)
+                                        {
+                                            <button type="button" class="btn btn-xs btn-label-info" @onclick="() => ScanAsync(s)" disabled="@(_scanningId == s.Id)" title="اسکن SNMP">
+                                                @if (_scanningId == s.Id) { <span class="spinner-border spinner-border-sm" style="width:.7rem;height:.7rem"></span> }
+                                                else { <i class="ti ti-radar"></i> }
+                                            </button>
+                                            <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => OpenEdit(s)" title="ویرایش"><i class="ti ti-edit"></i></button>
+                                            @if (_confirmDeleteId == s.Id)
+                                            {
+                                                <button type="button" class="btn btn-xs btn-danger" @onclick="() => DeleteAsync(s)">حذف قطعی؟</button>
+                                                <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => _confirmDeleteId = null"><i class="ti ti-x"></i></button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" class="btn btn-xs btn-label-danger" @onclick="() => _confirmDeleteId = s.Id" title="حذف"><i class="ti ti-trash"></i></button>
+                                            }
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@* ==================== Physical Port Panel Modal ==================== *@
+@if (_panelSwitch is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseModals"></div>
+    <div class="shenasname-modal" @onclick="CloseModals">
+        <div class="modal-dialog modal-xl modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0"><i class="ti ti-switch-3 text-primary me-2"></i>پنل فیزیکی پورت‌ها — @_panelSwitch.SwitchName <span class="badge bg-label-secondary ltr ms-2">@_panelSwitch.SwitchCode</span></h5>
+                        <small class="text-muted">@_panelSwitch.Brand @_panelSwitch.Model • @_panelSwitch.Location • @_panelSwitch.IosVersion</small>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseModals"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="switch-chassis mb-3">
+                        <div class="switch-chassis-top">
+                            <span><i class="ti ti-cpu me-1"></i>@_panelSwitch.Model (@_panelSwitch.SwitchCode)</span>
+                            <span>
+                                <span class="sw-port sw-up d-inline-block align-middle me-1" style="width:10px;height:10px;cursor:default"></span> متصل
+                                <span class="ms-3"><span class="poe-dot d-inline-block me-1"></span> PoE</span>
+                                <span class="ms-3 text-info">کادر بنفش: Uplink / فیبر</span>
+                            </span>
+                        </div>
+                        <div class="switch-ports-grid">
+                            @foreach (var p in _panelPorts)
+                            {
+                                <button type="button"
+                                        class="sw-port @(p.IsOnline == true ? "sw-up" : "sw-down") @(p.IsFiber ? "sw-fiber" : "") @(p.IsUplink || p.IsTrunk ? "sw-uplink" : "") @(_selectedPort?.PortNumber == p.PortNumber ? "sw-selected" : "")"
+                                        title="@PortTooltip(p)"
+                                        @onclick="() => _selectedPort = PortEditModel.From(p)">
+                                    <span class="sw-led"></span>
+                                    @if (p.IsPoe) { <span class="poe-dot"></span> }
+                                    <span class="sw-num">@p.PortNumber</span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    @if (_selectedPort is not null)
+                    {
+                        <div class="border rounded-4 p-3 bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <h6 class="fw-bold mb-0">جزئیات پورت <code class="ltr">@_selectedPort.PortLabel</code> (#@_selectedPort.PortNumber)</h6>
+                                <span class="badge @(_selectedPort.IsOnline == true ? "bg-label-success" : "bg-label-secondary")">@(_selectedPort.IsOnline == true ? "Link Up" : "Link Down / بدون کابل")</span>
+                            </div>
+                            <div class="row g-2 small">
+                                <div class="col-md-4">
+                                    <label class="form-label">تجهیز متصل / توضیح</label>
+                                    <input class="form-control form-control-sm" @bind="_selectedPort.ConnectedDeviceName" disabled="@(!_canManage)" />
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label">IP متصل</label>
+                                    <input class="form-control form-control-sm ltr" @bind="_selectedPort.ConnectedIp" disabled="@(!_canManage)" />
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label">VLAN</label>
+                                    <input type="number" class="form-control form-control-sm ltr" min="0" max="4094" @bind="_selectedPort.VlanId" disabled="@(!_canManage)" />
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label">پورت مقابل (Remote)</label>
+                                    <input class="form-control form-control-sm ltr" @bind="_selectedPort.RemotePort" disabled="@(!_canManage)" />
+                                </div>
+                                <div class="col-md-7 d-flex align-items-center gap-4 mt-2">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="pTrunk" @bind="_selectedPort.IsTrunk" disabled="@(!_canManage)" />
+                                        <label class="form-check-label" for="pTrunk">Trunk</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="pUplink" @bind="_selectedPort.IsUplink" disabled="@(!_canManage)" />
+                                        <label class="form-check-label" for="pUplink">Uplink</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="pOnline" @bind="_selectedPort.IsOnline" disabled="@(!_canManage)" />
+                                        <label class="form-check-label" for="pOnline">فعال (Up)</label>
+                                    </div>
+                                    <span class="text-muted">سرعت: <code class="ltr">@_selectedPort.Speed</code></span>
+                                </div>
+                                <div class="col-md-5 text-end mt-2">
+                                    @if (_canManage)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-primary" @onclick="SaveSelectedPortAsync"><i class="ti ti-device-floppy me-1"></i>ذخیره پورت</button>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+
+                    @if (_neighbors.Count > 0)
+                    {
+                        <h6 class="fw-bold small mt-3 mb-2"><i class="ti ti-topology-ring text-info me-1"></i>همسایه‌های کشف‌شده (CDP / LLDP)</h6>
+                        <div class="d-flex flex-wrap gap-2">
+                            @foreach (var n in _neighbors)
+                            {
+                                <span class="badge bg-label-info py-2 px-3">@n.Protocol: <strong>@n.LocalPort</strong> ⟷ <strong>@n.RemoteDeviceName</strong> (@n.RemotePort)</span>
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseModals">بستن</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ==================== Add/Edit Switch Modal ==================== *@
+@if (_editSwitch is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseModals"></div>
+    <div class="shenasname-modal" @onclick="CloseModals">
+        <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">@(_editSwitch.Id == 0 ? "افزودن سوئیچ جدید" : $"ویرایش سوئیچ {_editSwitch.SwitchCode}")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModals"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3 small">
+                        <div class="col-md-3">
+                            <label class="form-label">کد سوئیچ <span class="text-danger">*</span></label>
+                            <input class="form-control ltr" @bind="_editSwitch.SwitchCode" placeholder="SW-ACC-05" />
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label">نام سوئیچ <span class="text-danger">*</span></label>
+                            <input class="form-control ltr" @bind="_editSwitch.SwitchName" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">نقش در شبکه</label>
+                            <select class="form-select" @bind="_editSwitch.SwitchRole">
+                                <option value="Core">هسته (Core)</option>
+                                <option value="Distribution">توزیع (Distribution)</option>
+                                <option value="Access">دسترسی (Access)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label">برند</label><input class="form-control" @bind="_editSwitch.Brand" /></div>
+                        <div class="col-md-5"><label class="form-label">مدل</label><input class="form-control" @bind="_editSwitch.Model" /></div>
+                        <div class="col-md-4"><label class="form-label">IP مدیریتی</label><input class="form-control ltr" @bind="_editSwitch.IpAddress" /></div>
+                        <div class="col-md-6"><label class="form-label">MAC</label><input class="form-control ltr" @bind="_editSwitch.MacAddress" /></div>
+                        <div class="col-md-6"><label class="form-label">موقعیت فیزیکی</label><input class="form-control" @bind="_editSwitch.Location" /></div>
+
+                        <div class="col-12"><hr class="my-1" /><h6 class="fw-bold mb-0">اتصال Uplink اصلی و برق</h6></div>
+                        <div class="col-md-4">
+                            <label class="form-label">سوئیچ والد</label>
+                            <select class="form-select" @bind="_editSwitch.ParentSwitchCode">
+                                <option value="">— بدون والد (ریشه) —</option>
+                                @foreach (var p in _all.Where(x => x.Id != _editSwitch.Id))
+                                {
+                                    <option value="@p.SwitchCode">@p.SwitchCode — @p.SwitchName</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label">پورت محلی</label><input class="form-control ltr" @bind="_editSwitch.LocalUplinkPort" placeholder="Gi1/1/1" /></div>
+                        <div class="col-md-3"><label class="form-label">پورت مقابل</label><input class="form-control ltr" @bind="_editSwitch.RemoteUplinkPort" placeholder="Gi1/0/5" /></div>
+                        <div class="col-md-2">
+                            <label class="form-label">نوع لینک</label>
+                            <select class="form-select" @bind="_editSwitch.LinkType"><option value="Fiber">فیبر نوری</option><option value="Copper">کابل مسی</option></select>
+                        </div>
+                        <div class="col-md-4"><label class="form-label">کد UPS تغذیه</label><input class="form-control ltr" @bind="_editSwitch.UpsCode" placeholder="UPS-DC-01" /></div>
+                        <div class="col-md-4"><label class="form-label">لیبل کابل</label><input class="form-control" @bind="_editSwitch.CableLabel" /></div>
+                        <div class="col-md-4"><label class="form-label">VLAN مدیریتی / کاربران</label><input class="form-control" @bind="_editSwitch.Vlan1" /></div>
+
+                        <div class="col-12"><hr class="my-1" /><h6 class="fw-bold mb-0">تنظیمات SNMP (رمزنگاری‌شده با AES-256-GCM)</h6></div>
+                        <div class="col-md-4 d-flex align-items-end pb-2">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="snmpEn" @bind="_editSwitch.SnmpEnabled" />
+                                <label class="form-check-label" for="snmpEn">SNMP فعال باشد</label>
+                            </div>
+                        </div>
+                        <div class="col-md-3"><label class="form-label">پورت SNMP</label><input type="number" class="form-control ltr" @bind="_editSwitch.SnmpPort" /></div>
+                        <div class="col-md-5">
+                            <label class="form-label">Community جدید @(HasCommunity(_editSwitch) ? "(برای تغییر وارد کنید)" : "")</label>
+                            <input type="password" class="form-control ltr" autocomplete="new-password" placeholder="@(HasCommunity(_editSwitch) ? "•••••••••• (ذخیره شده)" : "public")" @bind="_newCommunity" />
+                        </div>
+
+                        <div class="col-12">
+                            <hr class="my-1" />
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="fw-bold mb-0">لینک‌های افزونه / رینگ (Uplinks اضافی)</h6>
+                                <button type="button" class="btn btn-xs btn-label-primary" @onclick="AddUplink"><i class="ti ti-plus me-1"></i>افزودن لینک</button>
+                            </div>
+                            @foreach (var u in _editUplinks)
+                            {
+                                <div class="row g-2 mb-2 align-items-end">
+                                    <div class="col-md-3"><input class="form-control form-control-sm ltr" placeholder="پورت محلی" @bind="u.LocalPort" /></div>
+                                    <div class="col-md-4">
+                                        <select class="form-select form-select-sm" @bind="u.TargetSwitchCode">
+                                            <option value="">انتخاب سوئیچ مقصد</option>
+                                            @foreach (var p in _all.Where(x => x.Id != _editSwitch.Id))
+                                            {
+                                                <option value="@p.SwitchCode">@p.SwitchCode</option>
+                                            }
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3"><input class="form-control form-control-sm ltr" placeholder="پورت مقابل" @bind="u.RemotePort" /></div>
+                                    <div class="col-md-1">
+                                        <select class="form-select form-select-sm" @bind="u.LinkType"><option>Fiber</option><option>Copper</option></select>
+                                    </div>
+                                    <div class="col-md-1 text-end"><button type="button" class="btn btn-xs btn-label-danger" @onclick="() => _editUplinks.Remove(u)"><i class="ti ti-x"></i></button></div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseModals">انصراف</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveSwitchAsync" disabled="@_busy"><i class="ti ti-device-floppy me-1"></i>ذخیره سوئیچ</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ==================== Excel Import Wizard Modal ==================== *@
+@if (_showImport)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _showImport = false"></div>
+    <div class="shenasname-modal" @onclick="() => _showImport = false">
+        <div class="modal-dialog modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold"><i class="ti ti-file-spreadsheet text-success me-2"></i>ویزارد ایمپورت اکسل سوئیچ‌ها</h5>
+                    <button type="button" class="btn-close" @onclick="() => _showImport = false"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">ستون‌های شیت اول مطابق قالب خروجی اکسل سامانه است. تطبیق بر اساس <strong>کد سوئیچ</strong> (ستون اول) انجام می‌شود و رکوردهای موجود به‌روزرسانی می‌گردند.</p>
+                    <button type="button" class="btn btn-sm btn-label-success mb-3" @onclick="ExportExcelAsync"><i class="ti ti-download me-1"></i>دانلود قالب / خروجی فعلی</button>
+                    <InputFile OnChange="ImportExcelAsync" class="form-control" accept=".xlsx" />
+                    @if (_importResult is not null)
+                    {
+                        var (added, updated, errors) = _importResult.Value;
+                        <div class="alert alert-success small mt-3 mb-2">افزوده‌شده: <strong>@added</strong> | به‌روزرسانی‌شده: <strong>@updated</strong></div>
+                        @if (errors.Count > 0)
+                        {
+                            <div class="alert alert-warning small mb-0" style="max-height:180px;overflow-y:auto">
+                                @foreach (var e in errors) { <div>@e</div> }
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed class PortEditModel
+    {
+        public SwitchPortViewDto Original { get; set; } = null!;
+        public int PortNumber => Original.PortNumber;
+        public string PortLabel => Original.PortLabel;
+        public string? Speed => Original.Speed;
+        public string? ConnectedDeviceName { get; set; }
+        public string? ConnectedIp { get; set; }
+        public int VlanId { get; set; }
+        public string? RemotePort { get; set; }
+        public bool IsTrunk { get; set; }
+        public bool IsUplink { get; set; }
+        public bool? IsOnline { get; set; }
+
+        public static PortEditModel From(SwitchPortViewDto p) => new()
+        {
+            Original = p,
+            ConnectedDeviceName = p.ConnectedDeviceName,
+            ConnectedIp = p.ConnectedIp,
+            VlanId = p.VlanId,
+            RemotePort = p.RemotePort,
+            IsTrunk = p.IsTrunk,
+            IsUplink = p.IsUplink,
+            IsOnline = p.IsOnline
+        };
+
+        public SwitchPortViewDto ToDto() => Original with
+        {
+            ConnectedDeviceName = string.IsNullOrWhiteSpace(ConnectedDeviceName) ? null : ConnectedDeviceName.Trim(),
+            ConnectedIp = string.IsNullOrWhiteSpace(ConnectedIp) ? null : ConnectedIp.Trim(),
+            VlanId = VlanId,
+            RemotePort = string.IsNullOrWhiteSpace(RemotePort) ? null : RemotePort.Trim(),
+            IsTrunk = IsTrunk,
+            IsUplink = IsUplink,
+            IsOnline = IsOnline
+        };
+    }
+
+    private sealed class UplinkEditRow
+    {
+        public string Id { get; set; } = SwitchUplinkDto.NewId();
+        public string LocalPort { get; set; } = "";
+        public string TargetSwitchCode { get; set; } = "";
+        public string RemotePort { get; set; } = "";
+        public string LinkType { get; set; } = "Fiber";
+    }
+
+    private bool _loading = true;
+    private bool _busy;
+    private bool _canManage;
+    private string _search = "";
+    private string _roleFilter = "";
+    private string? _message;
+    private bool _isError;
+    private int? _scanningId;
+    private int? _confirmDeleteId;
+
+    private IReadOnlyList<NetworkSwitch> _all = [];
+    private IReadOnlyList<NetworkSwitch> _filtered = [];
+
+    private NetworkSwitch? _panelSwitch;
+    private IReadOnlyList<SwitchPortViewDto> _panelPorts = [];
+    private PortEditModel? _selectedPort;
+    private List<SnmpNeighborDto> _neighbors = [];
+
+    private NetworkSwitch? _editSwitch;
+    private string? _newCommunity;
+    private List<UplinkEditRow> _editUplinks = [];
+
+    private bool _showImport;
+    private (int Added, int Updated, IReadOnlyList<string> Errors)? _importResult;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canManage = await CurrentUser.HasPermissionAsync(AppPermissions.ManageSwitches);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _all = await SwitchService.ListAsync();
+        ApplyFilter();
+        _loading = false;
+    }
+
+    private void ApplyFilter()
+    {
+        var term = _search.Trim();
+        _filtered = _all.Where(s =>
+                (string.IsNullOrEmpty(_roleFilter) || s.SwitchRole == _roleFilter) &&
+                (term.Length == 0 ||
+                 s.SwitchName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                 s.SwitchCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                 (s.IpAddress?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                 (s.Location?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                 (s.Brand?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                 (s.Model?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)))
+            .ToList();
+    }
+
+    private bool IsCascadedOffline(NetworkSwitch sw, HashSet<string>? seen = null)
+    {
+        if (sw.LastKnownOnline == false || string.IsNullOrEmpty(sw.ParentSwitchCode)) return false;
+        seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!seen.Add(sw.SwitchCode)) return false;
+        var parent = _all.FirstOrDefault(x => string.Equals(x.SwitchCode, sw.ParentSwitchCode, StringComparison.OrdinalIgnoreCase));
+        if (parent is null) return false;
+        return parent.LastKnownOnline == false || IsCascadedOffline(parent, seen);
+    }
+
+    private async Task OpenPortPanelAsync(NetworkSwitch sw)
+    {
+        _panelSwitch = sw;
+        _panelPorts = await SwitchService.GetPortsAsync(sw);
+        _selectedPort = null;
+        _neighbors = ParseNeighbors(sw.CdpNeighborsJson);
+    }
+
+    private static List<SnmpNeighborDto> ParseNeighbors(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try { return System.Text.Json.JsonSerializer.Deserialize<List<SnmpNeighborDto>>(json, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) ?? []; }
+        catch { return []; }
+    }
+
+    private static string PortTooltip(SwitchPortViewDto p) =>
+        $"{p.PortLabel}\n{(p.IsOnline == true ? "Up" : "Down")} • {p.Speed}" +
+        (p.VlanId > 0 ? $" • VLAN {p.VlanId}" : " • Trunk") +
+        (string.IsNullOrEmpty(p.ConnectedDeviceName) ? "" : $"\n{p.ConnectedDeviceName}");
+
+    private async Task SaveSelectedPortAsync()
+    {
+        if (_panelSwitch is null || _selectedPort is null) return;
+        try
+        {
+            var updated = _selectedPort.ToDto();
+            await SwitchService.SavePortAsync(_panelSwitch.Id, updated);
+            _panelPorts = _panelPorts.Select(p => p.PortNumber == updated.PortNumber ? updated : p).ToList();
+            _selectedPort = PortEditModel.From(updated);
+            Show($"پورت {updated.PortLabel} ذخیره شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+    }
+
+    private async Task ScanAsync(NetworkSwitch sw)
+    {
+        _scanningId = sw.Id;
+        try
+        {
+            var (ok, msg) = await SwitchService.ScanAsync(sw.Id);
+            Show(msg, !ok);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _scanningId = null; }
+    }
+
+    private async Task OpenEdit(NetworkSwitch? sw)
+    {
+        _newCommunity = null;
+        if (sw is null)
+        {
+            _editSwitch = new NetworkSwitch { SwitchRole = "Access", LinkType = "Fiber", SnmpPort = 161, SnmpEnabled = true, Status = "فعال" };
+            _editUplinks = [];
+        }
+        else
+        {
+            _editSwitch = new NetworkSwitch
+            {
+                Id = sw.Id, SwitchCode = sw.SwitchCode, SwitchName = sw.SwitchName, Brand = sw.Brand, Model = sw.Model,
+                Location = sw.Location, UpsCode = sw.UpsCode, MacAddress = sw.MacAddress, IpAddress = sw.IpAddress,
+                Vlan1 = sw.Vlan1, Vlan30 = sw.Vlan30, Trunk = sw.Trunk, UpLink = sw.UpLink, LinkType = sw.LinkType ?? "Fiber",
+                Status = sw.Status, CableLabel = sw.CableLabel, SwitchLabel = sw.SwitchLabel, SwitchRole = sw.SwitchRole,
+                ParentSwitchCode = sw.ParentSwitchCode, ParentSwitchIp = sw.ParentSwitchIp,
+                LocalUplinkPort = sw.LocalUplinkPort, RemoteUplinkPort = sw.RemoteUplinkPort,
+                SnmpEnabled = sw.SnmpEnabled, SnmpPort = sw.SnmpPort,
+                EncryptedSnmpCommunity = sw.EncryptedSnmpCommunity,
+                PortConfigsJson = sw.PortConfigsJson, MapX = sw.MapX, MapY = sw.MapY
+            };
+            var uplinks = await SwitchService.GetUplinksAsync(sw);
+            _editUplinks = uplinks.Select(u => new UplinkEditRow
+            {
+                Id = u.Id, LocalPort = u.LocalPort, TargetSwitchCode = u.TargetSwitchCode,
+                RemotePort = u.RemotePort, LinkType = u.LinkType
+            }).ToList();
+        }
+    }
+
+    private void AddUplink() => _editUplinks.Add(new UplinkEditRow());
+
+    private async Task SaveSwitchAsync()
+    {
+        if (_editSwitch is null) return;
+        _busy = true;
+        try
+        {
+            var uplinks = _editUplinks.Where(u => !string.IsNullOrWhiteSpace(u.TargetSwitchCode))
+                .Select(u => new SwitchUplinkDto(u.Id, u.LocalPort.Trim(), u.TargetSwitchCode.Trim(), null, null, u.RemotePort.Trim(), u.LinkType, null))
+                .ToList();
+            IReadOnlyList<SwitchPortViewDto>? ports = string.IsNullOrEmpty(_editSwitch.PortConfigsJson) ? null : await SwitchService.GetPortsAsync(_editSwitch);
+            await SwitchService.SaveAsync(new SwitchSaveRequest(_editSwitch, string.IsNullOrWhiteSpace(_newCommunity) ? null : _newCommunity, uplinks, ports));
+            CloseModals();
+            Show("اطلاعات سوئیچ با موفقیت ذخیره شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private async Task DeleteAsync(NetworkSwitch sw)
+    {
+        _confirmDeleteId = null;
+        try
+        {
+            await SwitchService.DeleteAsync(sw.Id);
+            Show($"سوئیچ {sw.SwitchCode} حذف شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+    }
+
+    private async Task ExportExcelAsync()
+    {
+        var bytes = await SwitchService.ExportExcelAsync();
+        await JS.InvokeVoidAsync("shenasnameDownloadFile", $"Switches-{DateTime.Now:yyyyMMdd-HHmm}.xlsx", Convert.ToBase64String(bytes));
+    }
+
+    private async Task ImportExcelAsync(InputFileChangeEventArgs e)
+    {
+        _importResult = null;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(5 * 1024 * 1024);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            ms.Position = 0;
+            _importResult = await SwitchService.ImportExcelAsync(ms);
+            await LoadAsync();
+        }
+        catch (Exception ex) { Show($"خطا در خواندن اکسل: {ex.Message}", true); }
+    }
+
+    private void CloseModals() { _panelSwitch = null; _editSwitch = null; _selectedPort = null; }
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+    private static bool HasCommunity(NetworkSwitch s) => !string.IsNullOrEmpty(s.EncryptedSnmpCommunity);
+    private static double PortPct(NetworkSwitch s) => s.TotalPorts is > 0 ? Math.Min(100, (s.ActivePorts ?? 0) * 100.0 / s.TotalPorts.Value) : 0;
+    private static double PoePct(NetworkSwitch s) => s.PoeTotalBudgetWatts is > 0 ? Math.Min(100, (s.PoeConsumedWatts ?? 0) * 100.0 / s.PoeTotalBudgetWatts.Value) : 0;
+    private static string RoleFa(string? r) => r switch { "Core" => "هسته (Core)", "Distribution" => "توزیع (Dist)", _ => "دسترسی (Access)" };
+    private static string RoleBadge(string? r) => r switch { "Core" => "bg-label-primary", "Distribution" => "bg-label-info", _ => "bg-label-secondary" };
+}

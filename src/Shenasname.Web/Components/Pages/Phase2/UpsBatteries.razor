@@ -1,0 +1,6 @@
+@page "/ups-batteries"
+@attribute [Authorize(Policy = AppPermissions.ViewUps)]
+
+<PageTitle>باتری‌های UPS</PageTitle>
+
+<PhaseRoadmap Title="باتری‌های UPS" Icon="ti-battery-charging" Policy="@AppPermissions.ViewUps" BoundFields="6" />

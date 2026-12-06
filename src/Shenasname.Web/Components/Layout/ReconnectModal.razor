@@ -1,0 +1,31 @@
+<script type="module" src="@Assets["Components/Layout/ReconnectModal.razor.js"]"></script>
+
+<dialog id="components-reconnect-modal" data-nosnippet dir="rtl">
+    <div class="components-reconnect-container">
+        <div class="components-rejoining-animation" aria-hidden="true">
+            <div></div>
+            <div></div>
+        </div>
+        <p class="components-reconnect-first-attempt-visible">
+            اتصال با سرور قطع شد؛ در حال اتصال مجدد...
+        </p>
+        <p class="components-reconnect-repeated-attempt-visible">
+            اتصال مجدد ناموفق بود؛ تلاش بعدی تا <span id="components-seconds-to-next-attempt"></span> ثانیه دیگر.
+        </p>
+        <p class="components-reconnect-failed-visible">
+            ارتباط با سرور برقرار نشد.<br />لطفاً صفحه را تازه‌سازی کنید.
+        </p>
+        <button id="components-reconnect-button" class="components-reconnect-failed-visible">
+            تلاش مجدد
+        </button>
+        <p class="components-pause-visible">
+            نشست شما توسط سرور متوقف شده است.
+        </p>
+        <p class="components-resume-failed-visible">
+            بازیابی نشست ناموفق بود.<br />لطفاً صفحه را تازه‌سازی کنید.
+        </p>
+        <button id="components-resume-button" class="components-pause-visible components-resume-failed-visible">
+            ادامه
+        </button>
+    </div>
+</dialog>

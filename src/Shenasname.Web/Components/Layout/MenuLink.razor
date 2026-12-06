@@ -1,0 +1,15 @@
+<AuthorizeView Policy="@Policy">
+    <li class="menu-item">
+        <NavLink class="menu-link" href="@Href">
+            <i class="menu-icon tf-icons @Icon"></i>
+            <div>@Text</div>
+        </NavLink>
+    </li>
+</AuthorizeView>
+
+@code {
+    [Parameter, EditorRequired] public string Href { get; set; } = "";
+    [Parameter, EditorRequired] public string Policy { get; set; } = "";
+    [Parameter, EditorRequired] public string Icon { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}

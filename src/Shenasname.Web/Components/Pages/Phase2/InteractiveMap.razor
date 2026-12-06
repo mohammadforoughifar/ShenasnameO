@@ -1,0 +1,271 @@
+@page "/interactive-map"
+@attribute [Authorize(Policy = AppPermissions.ViewTopology)]
+@inject INetworkTopologyService TopologyService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>نقشه تعاملی کارخانه</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-map-2 text-primary me-2"></i>نقشه تعاملی دوربین‌ها و زیرساخت کارخانه</h4>
+            <p class="text-muted small mb-0">جایابی بصری سوئیچ‌ها، آنتن‌ها و دوربین‌های مداربسته روی پلان سایت @(_canMove ? "— گره‌های سوئیچ و دوربین را با ماوس جابه‌جا کرده و ذخیره کنید" : "")</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            @if (_canMove)
+            {
+                <button type="button" class="btn btn-sm btn-success" @onclick="SaveLayoutAsync" disabled="@(_dirty.Count == 0 || _busy)">
+                    <i class="ti ti-device-floppy me-1"></i>ذخیره چیدمان (@_dirty.Count)
+                </button>
+            }
+            <button type="button" class="btn btn-sm btn-label-secondary" @onclick="LoadAsync"><i class="ti ti-refresh me-1"></i>بازنشانی / بروزرسانی</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+    }
+
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body py-3">
+            <div class="row g-2 align-items-center">
+                <div class="col-12 col-lg-7">
+                    <div class="btn-group btn-group-sm flex-wrap" role="group">
+                        <button type="button" class="btn @(_typeFilter == "all" ? "btn-primary" : "btn-outline-primary")" @onclick='() => _typeFilter = "all"'>همه تجهیزات</button>
+                        <button type="button" class="btn @(_typeFilter == "camera" ? "btn-primary" : "btn-outline-primary")" @onclick='() => _typeFilter = "camera"'><i class="ti ti-video me-1"></i>دوربین‌ها</button>
+                        <button type="button" class="btn @(_typeFilter == "network" ? "btn-primary" : "btn-outline-primary")" @onclick='() => _typeFilter = "network"'><i class="ti ti-switch-3 me-1"></i>سوئیچ و آنتن</button>
+                    </div>
+                </div>
+                <div class="col-12 col-lg-5">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input class="form-control" placeholder="جستجوی نام، IP یا موقعیت..." @bind="_search" @bind:event="oninput" />
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-12 @(_selected is not null ? "col-xl-9" : "")">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-2">
+                    @if (_loading)
+                    {
+                        <div class="text-center py-5"><span class="spinner-border text-primary"></span></div>
+                    }
+                    else
+                    {
+                        <div id="factoryMapCanvas" class="factory-map-canvas">
+                            @* Factory floorplan + live links (pure inline SVG, CSP-safe, non-scaling strokes) *@
+                            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1">
+                                @* Zones *@
+                                <rect x="4" y="6" width="38" height="36" rx="2" fill="rgba(115,103,240,0.05)" stroke="rgba(115,103,240,0.3)" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-dasharray="4 3" />
+                                <rect x="44" y="6" width="20" height="26" rx="2" fill="rgba(0,207,232,0.07)" stroke="rgba(0,207,232,0.35)" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+                                <rect x="58" y="38" width="38" height="42" rx="2" fill="rgba(40,199,111,0.04)" stroke="rgba(40,199,111,0.3)" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-dasharray="4 3" />
+                                <rect x="4" y="48" width="48" height="32" rx="2" fill="rgba(255,159,67,0.05)" stroke="rgba(255,159,67,0.3)" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-dasharray="4 3" />
+                                <rect x="30" y="84" width="42" height="12" rx="2" fill="rgba(234,84,85,0.05)" stroke="rgba(234,84,85,0.3)" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+
+                                @* Live links between visible nodes *@
+                                @if (_graph is not null)
+                                {
+                                    var visibleIds = VisibleNodes.Select(n => n.Id).ToHashSet();
+                                    @foreach (var e in _graph.Edges.Where(e => visibleIds.Contains(e.FromNodeId) && visibleIds.Contains(e.ToNodeId)))
+                                    {
+                                        var a = NodeById(e.FromNodeId);
+                                        var b = NodeById(e.ToNodeId);
+                                        if (a is not null && b is not null)
+                                        {
+                                            var stroke = !e.IsUp ? "#ea5455" : e.LinkType == "Wireless" ? "#9b51e0" : e.LinkType == "Fiber" ? "#7367f0" : e.LinkType == "Power" ? "#00cfe8" : "#94a3b8";
+                                            var dash = e.LinkType == "Wireless" ? "1.5 1" : e.LinkType == "Power" ? "0.8 0.8" : null;
+                                            <line x1="@Fmt(a.MapX)" y1="@Fmt(a.MapY)" x2="@Fmt(b.MapX)" y2="@Fmt(b.MapY)"
+                                                  stroke="@stroke" stroke-width="@(e.LinkType == "Copper" ? "1" : "2")"
+                                                  stroke-opacity="0.55" stroke-dasharray="@dash" vector-effect="non-scaling-stroke" />
+                                        }
+                                    }
+                                }
+                            </svg>
+
+                            @* Zone titles (HTML so Persian text renders crisply without aspect distortion) *@
+                            <span style="position:absolute;left:6%;top:8%;font-size:.72rem;font-weight:700;color:#7367f0;pointer-events:none">ساختمان اداری و گمرک</span>
+                            <span style="position:absolute;left:45%;top:8%;font-size:.72rem;font-weight:700;color:#00a9b8;pointer-events:none">اتاق سرور مرکزی</span>
+                            <span style="position:absolute;left:60%;top:40%;font-size:.72rem;font-weight:700;color:#28c76f;pointer-events:none">سالن مهندسی و تولید</span>
+                            <span style="position:absolute;left:6%;top:50%;font-size:.72rem;font-weight:700;color:#ff9f43;pointer-events:none">انبار و دفتر اداری</span>
+                            <span style="position:absolute;left:32%;top:86%;font-size:.72rem;font-weight:700;color:#ea5455;pointer-events:none">حراست و ورودی اصلی</span>
+
+                            @foreach (var n in VisibleNodes)
+                            {
+                                var editable = _canMove && n.Type is "switch" or "camera";
+                                var dim = !MatchesSearch(n) && !string.IsNullOrWhiteSpace(_search);
+                                <div class="map-node @(_selected?.Id == n.Id ? "map-selected" : "")"
+                                     data-map-node="@n.Id"
+                                     data-editable="@(editable ? "true" : "false")"
+                                     style="left:@Fmt(n.MapX)%;top:@Fmt(n.MapY)%;--node-color:@n.StatusColor;@(dim ? "opacity:0.2" : "")"
+                                     title="@($"{n.Label} — {n.IpAddress} ({NetworkUi.TopologyStatusFa(n.Status)})")">
+                                    <div class="map-node-icon"><i class="ti @NetworkUi.NodeIcon(n.Type)"></i></div>
+                                    <div class="map-node-label">@n.Label</div>
+                                </div>
+                            }
+                        </div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center px-2 pt-2 small text-muted">
+                            <span><i class="ti ti-hand-move me-1"></i>برای جابه‌جایی، سوئیچ یا دوربین را بکشید و رها کنید؛ برای جزئیات کلیک کنید.</span>
+                            <span>نمایش @VisibleNodes.Count گره روی پلان</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        @if (_selected is not null)
+        {
+            var n = _selected;
+            <div class="col-12 col-xl-3">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0">وضعیت تجهیز روی نقشه</h6>
+                        <button type="button" class="btn-close btn-sm" @onclick="() => _selected = null"></button>
+                    </div>
+                    <div class="card-body small">
+                        <div class="d-flex align-items-center gap-2 mb-3">
+                            <div class="map-node-icon" style="--node-color:@n.StatusColor"><i class="ti @NetworkUi.NodeIcon(n.Type)"></i></div>
+                            <div><strong class="ltr d-block">@n.Label</strong><span class="text-muted">@n.SubTitle</span></div>
+                        </div>
+                        <span class="badge mb-2" style="background:@(n.StatusColor)22;color:@n.StatusColor">@NetworkUi.TopologyStatusFa(n.Status)</span>
+                        <p class="text-muted">@n.RootCauseMessage</p>
+                        <ul class="list-unstyled">
+                            <li class="py-1 border-bottom d-flex justify-content-between"><span class="text-muted">IP:</span><code class="ltr">@(n.IpAddress ?? "—")</code></li>
+                            <li class="py-1 border-bottom d-flex justify-content-between"><span class="text-muted">موقعیت:</span><span>@n.Location</span></li>
+                            @if (!string.IsNullOrEmpty(n.ExtraMetrics))
+                            {
+                                <li class="py-1 border-bottom d-flex justify-content-between"><span class="text-muted">مشخصات:</span><span>@n.ExtraMetrics</span></li>
+                            }
+                            <li class="py-1 border-bottom d-flex justify-content-between"><span class="text-muted">مختصات نقشه:</span><code class="ltr">@Fmt(n.MapX)% , @Fmt(n.MapY)%</code></li>
+                        </ul>
+                        @if (!string.IsNullOrEmpty(n.NavigationUrl))
+                        {
+                            <a href="@n.NavigationUrl" class="btn btn-sm btn-primary w-100 mt-2"><i class="ti ti-external-link me-1"></i>مشاهده شناسنامه</a>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const string CanvasId = "factoryMapCanvas";
+    private bool _loading = true;
+    private bool _busy;
+    private bool _canMove;
+    private bool _initMapPending;
+    private bool _jsInitialized;
+    private string _typeFilter = "all";
+    private string _search = "";
+    private string? _message;
+    private bool _isError;
+
+    private TopologyGraphDto? _graph;
+    private List<TopologyNodeDto> _nodes = [];
+    private TopologyNodeDto? _selected;
+    private readonly Dictionary<string, MapLayoutItemDto> _dirty = new(StringComparer.Ordinal);
+    private DotNetObjectReference<InteractiveMap>? _selfRef;
+
+    private List<TopologyNodeDto> VisibleNodes => _nodes.Where(n =>
+        _typeFilter == "all" ||
+        (_typeFilter == "camera" && n.Type == "camera") ||
+        (_typeFilter == "network" && n.Type is "switch" or "mikrotik")).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _selfRef = DotNetObjectReference.Create(this);
+        _canMove = await CurrentUser.HasPermissionAsync(AppPermissions.ManageSwitches);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _graph = await TopologyService.BuildGraphAsync(null, "map");
+        _nodes = _graph.Nodes.ToList();
+        _dirty.Clear();
+        if (_selected is not null) _selected = _nodes.FirstOrDefault(n => n.Id == _selected.Id);
+        _loading = false;
+        _initMapPending = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_initMapPending)
+        {
+            _initMapPending = false;
+            await JS.InvokeVoidAsync("shenasnameInitInteractiveMap", CanvasId, _selfRef);
+            _jsInitialized = true;
+        }
+    }
+
+    private TopologyNodeDto? NodeById(string id) => _nodes.FirstOrDefault(n => n.Id == id);
+
+    private bool MatchesSearch(TopologyNodeDto n)
+    {
+        if (string.IsNullOrWhiteSpace(_search)) return true;
+        var s = _search.Trim();
+        return n.Label.Contains(s, StringComparison.OrdinalIgnoreCase) ||
+               (n.IpAddress?.Contains(s) ?? false) ||
+               (n.Location?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    [JSInvokable]
+    public Task OnMapNodeMoved(string nodeId, double x, double y)
+    {
+        var idx = _nodes.FindIndex(n => n.Id == nodeId);
+        if (idx < 0 || !_canMove) return Task.CompletedTask;
+        var old = _nodes[idx];
+        var updated = old with { MapX = x, MapY = y };
+        _nodes[idx] = updated;
+        if (old.Type is "switch" or "camera")
+            _dirty[nodeId] = new MapLayoutItemDto(nodeId, x, y);
+        if (_selected?.Id == nodeId) _selected = updated;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnMapNodeSelected(string nodeId)
+    {
+        _selected = NodeById(nodeId);
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveLayoutAsync()
+    {
+        if (_dirty.Count == 0) return;
+        _busy = true;
+        try
+        {
+            await TopologyService.SaveMapPositionsAsync(_dirty.Values.ToList());
+            _dirty.Clear();
+            Show("مختصات جدید تجهیزات روی نقشه ذخیره شد.", false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+    private static string Fmt(double v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_jsInitialized)
+        {
+            _jsInitialized = false;
+            try { await JS.InvokeVoidAsync("shenasnameDisposeInteractiveMap", CanvasId); }
+            catch (JSDisconnectedException) { }
+            catch (InvalidOperationException) { } // static prerender / circuit already torn down
+        }
+        _selfRef?.Dispose();
+    }
+}
