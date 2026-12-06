@@ -1,0 +1,443 @@
+@page "/security-policies"
+@attribute [Authorize(Policy = AppPermissions.ViewSecurityCenter)]
+@inject ISecurityPolicyService PolicyService
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>قوانین سفارشی امنیت و DLP</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-shield-cog text-danger me-2"></i>قوانین سفارشی امنیت و DLP سازمان</h4>
+            <p class="text-muted small mb-0">تعریف لیست سیاه نرم‌افزارها و سرویس/پروسس‌های ممنوعه، استثنای واحدهای سازمانی و پایش Diff-Aware تخلفات کلاینت‌ها</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/security-center" class="btn btn-label-info btn-sm"><i class="ti ti-shield-lock me-1"></i>مرکز امنیت کلاینت‌ها</a>
+            @if (_canOperate)
+            {
+                <button type="button" class="btn btn-label-primary btn-sm" disabled="@_busy" @onclick="EvaluateAllAsync">
+                    <i class="ti ti-refresh me-1 @(_busy ? "spin" : "")"></i>ارزیابی مجدد همه کلاینت‌ها
+                </button>
+            }
+            @if (_canAuthor)
+            {
+                <button type="button" class="btn btn-primary btn-sm" @onclick="() => OpenEdit(null)"><i class="ti ti-plus me-1"></i>افزودن قانون امنیتی</button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">قوانین فعال</span><h4 class="fw-bold mb-0 mt-1">@_policies.Count(p => p.IsEnabled) <small class="text-muted fs-6">/ @_policies.Count</small></h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-primary"><i class="ti ti-list-check"></i></span></span>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">تخلفات فعال نرم‌افزاری</span><h4 class="fw-bold mb-0 mt-1 text-danger">@_violations.Count(v => !v.IsResolved && v.CheckCategory == "CustomSoftware")</h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-danger"><i class="ti ti-alert-triangle"></i></span></span>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">سیستم‌های متخلف یکتا</span><h4 class="fw-bold mb-0 mt-1 text-warning">@_violations.Where(v => !v.IsResolved).Select(v => v.ComputerId).Distinct().Count()</h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-warning"><i class="ti ti-device-desktop-exclamation"></i></span></span>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm"><div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div><span class="text-muted small">رفع‌شده / بسته‌شده (تاریخچه)</span><h4 class="fw-bold mb-0 mt-1 text-success">@_violations.Count(v => v.IsResolved)</h4></div>
+                <span class="avatar"><span class="avatar-initial rounded bg-label-success"><i class="ti ti-circle-check"></i></span></span>
+            </div></div>
+        </div>
+    </div>
+
+    @* ==================== Policy Cards ==================== *@
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-transparent border-bottom py-3 d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0"><i class="ti ti-shield-code me-2 text-primary"></i>سیاست‌های تعریف‌شده سازمان</h5>
+            <span class="badge bg-label-info">ارزیابی خودکار هنگام گزارش Agent و دکمه ارزیابی مجدد</span>
+        </div>
+        <div class="card-body">
+            @if (_loading)
+            {
+                <div class="text-center py-4"><div class="spinner-border text-primary"></div></div>
+            }
+            else if (_policies.Count == 0)
+            {
+                <div class="text-center text-muted py-4">هنوز قانونی تعریف نشده است.</div>
+            }
+            else
+            {
+                <div class="row g-3">
+                    @foreach (var p in _policies)
+                    {
+                        <div class="col-12 col-lg-6">
+                            <div class="border rounded-3 p-3 h-100 @(!p.IsEnabled ? "opacity-75 bg-light" : "")">
+                                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                    <div>
+                                        <h6 class="fw-bold mb-1">@p.RuleName</h6>
+                                        <div class="d-flex flex-wrap gap-1">
+                                            <span class="badge @(p.RuleType == "Software" ? "bg-label-primary" : "bg-label-info")">@(p.RuleType == "Software" ? "نرم‌افزار نصب‌شده" : "سرویس / پروسس فعال")</span>
+                                            <span class="badge @Group2Ui.SeverityBadge(p.Severity)">@Group2Ui.SeverityFa(p.Severity)</span>
+                                            <span class="badge bg-label-dark ltr">-@p.ScorePenalty امتیاز</span>
+                                            @if (!p.IsEnabled) { <span class="badge bg-label-secondary">غیرفعال</span> }
+                                        </div>
+                                    </div>
+                                    @if (_canAuthor)
+                                    {
+                                        <div class="d-flex gap-1 flex-shrink-0">
+                                            <button type="button" class="btn btn-xs @(p.IsEnabled ? "btn-label-warning" : "btn-label-success")" disabled="@_busy"
+                                                    @onclick="() => ToggleAsync(p)">
+                                                @(p.IsEnabled ? "غیرفعال‌سازی" : "فعال‌سازی")
+                                            </button>
+                                            <button type="button" class="btn btn-xs btn-icon btn-label-secondary" @onclick="() => OpenEdit(p)"><i class="ti ti-edit"></i></button>
+                                            @if (_confirmDeleteId == p.Id)
+                                            {
+                                                <button type="button" class="btn btn-xs btn-danger" disabled="@_busy" @onclick="() => DeleteAsync(p.Id)">حذف؟</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" class="btn btn-xs btn-icon btn-label-danger" @onclick="() => _confirmDeleteId = p.Id"><i class="ti ti-trash"></i></button>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                                <div class="small mb-2">
+                                    <span class="text-muted">کلیدواژه‌ها: </span>
+                                    @foreach (var k in SecurityPostureAnalyzer.SplitList(p.MatchKeywords))
+                                    {
+                                        <code class="bg-light px-1 rounded me-1 ltr-cell d-inline-block mb-1">@k</code>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(p.ExcludedDepartments) || !string.IsNullOrWhiteSpace(p.ExcludedMachines))
+                                {
+                                    <div class="small text-success mb-1">
+                                        <i class="ti ti-shield-off me-1"></i>مستثنیات:
+                                        @if (!string.IsNullOrWhiteSpace(p.ExcludedDepartments)) { <span>واحدها: @p.ExcludedDepartments </span> }
+                                        @if (!string.IsNullOrWhiteSpace(p.ExcludedMachines)) { <span class="ltr-cell">| سیستم‌ها: @p.ExcludedMachines</span> }
+                                    </div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(p.Description))
+                                {
+                                    <div class="small text-muted">@p.Description</div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    @* ==================== Violations Table ==================== *@
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-transparent border-bottom py-3">
+            <div class="row g-2 align-items-center">
+                <div class="col-12 col-md-4"><h5 class="fw-bold mb-0">تخلفات ثبت‌شده کلاینت‌ها (@FilteredViolations.Count())</h5></div>
+                <div class="col-6 col-md-3">
+                    <select class="form-select form-select-sm" @bind="_violationFilter">
+                        <option value="Active">فقط تخلفات فعال</option>
+                        <option value="All">همه (فعال + تاریخچه رفع‌شده)</option>
+                        <option value="Software">فقط نرم‌افزار ممنوعه</option>
+                        <option value="Deep">تخلفات ممیزی عمیق (WinRM)</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-5">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input class="form-control" placeholder="جستجوی نام سیستم، عنوان یا شواهد..." @bind="_search" @bind:event="oninput" />
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>سیستم</th>
+                        <th>نوع بررسی</th>
+                        <th>عنوان تخلف و شواهد تطبیق</th>
+                        <th>شدت / جریمه</th>
+                        <th>اولین تشخیص / آخرین بررسی</th>
+                        <th>وضعیت</th>
+                        @if (_canOperate || _canAuthor) { <th style="min-width:170px">عملیات</th> }
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (FilteredViolations.Count() == 0)
+                    {
+                        <tr><td colspan="@(_canOperate || _canAuthor ? 7 : 6)" class="text-center text-muted py-4"><i class="ti ti-circle-check text-success fs-3 d-block mb-1"></i>تخلفی مطابق فیلتر یافت نشد.</td></tr>
+                    }
+                    @foreach (var v in FilteredViolations.Take(300))
+                    {
+                        <tr class="@(v.IsResolved ? "opacity-75" : "")">
+                            <td class="fw-bold ltr-cell">@v.MachineName</td>
+                            <td><span class="badge bg-label-secondary">@Group2Ui.PolicyCategoryFa(v.CheckCategory)</span></td>
+                            <td>
+                                <div class="fw-semibold">@v.Title</div>
+                                @if (!string.IsNullOrWhiteSpace(v.MatchedEvidence))
+                                {
+                                    <div class="text-danger ltr-cell" style="font-size:11px; max-width:380px; word-break:break-word">@v.MatchedEvidence</div>
+                                }
+                            </td>
+                            <td>
+                                <span class="badge @Group2Ui.SeverityBadge(v.Severity)">@Group2Ui.SeverityFa(v.Severity)</span>
+                                <div class="text-muted ltr-cell mt-1" style="font-size:11px">-@v.ScorePenalty امتیاز</div>
+                            </td>
+                            <td>
+                                <div>@v.DetectedAtUtc.ToPersianShortDateTime()</div>
+                                <div class="text-muted" style="font-size:11px">بررسی: @v.LastCheckedAtUtc.ToRelativePersian()</div>
+                            </td>
+                            <td>
+                                @if (v.IsResolved) { <span class="badge bg-label-success">رفع / بسته شده</span> }
+                                else { <span class="badge bg-label-danger">فعال</span> }
+                            </td>
+                            @if (_canOperate || _canAuthor)
+                            {
+                                <td>
+                                    <div class="d-flex flex-wrap gap-1">
+                                        @if (!v.IsResolved && _canAuthor && v.PolicyId.HasValue)
+                                        {
+                                            <button type="button" class="btn btn-xs btn-label-info" disabled="@_busy" title="افزودن این سیستم به لیست مستثنیات قانون و حذف تخلف"
+                                                    @onclick="() => ExemptAsync(v)">
+                                                <i class="ti ti-shield-off"></i> استثنا کردن سیستم
+                                            </button>
+                                        }
+                                        @if (!v.IsResolved && _canOperate)
+                                        {
+                                            @if (_confirmResolveId == v.Id)
+                                            {
+                                                <button type="button" class="btn btn-xs btn-warning" disabled="@_busy" @onclick="() => ResolveAsync(v.Id)">تایید بستن؟</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" class="btn btn-xs btn-label-warning" @onclick="() => _confirmResolveId = v.Id">بستن دستی</button>
+                                            }
+                                        }
+                                    </div>
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@if (_edit is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseModal"></div>
+    <div class="shenasname-modal" @onclick="CloseModal">
+        <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">@(_edit.Id == 0 ? "افزودن قانون امنیتی سازمانی" : $"ویرایش: {_edit.RuleName}")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3 small">
+                        <div class="col-md-8">
+                            <label class="form-label">نام قانون <span class="text-danger">*</span></label>
+                            <input class="form-control" @bind="_edit.RuleName" placeholder="مثال: ممنوعیت نرم‌افزار AnyDesk در واحدهای اداری" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">نوع بررسی</label>
+                            <select class="form-select" @bind="_edit.RuleType">
+                                <option value="Software">نرم‌افزار نصب‌شده (Installed Software)</option>
+                                <option value="ServiceOrProcess">سرویس / پروسس در حال اجرا</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">کلیدواژه‌های تطبیق (با کاما `,` یا ویرگول فارسی `،` جدا کنید) <span class="text-danger">*</span></label>
+                            <textarea class="form-control ltr" rows="2" @bind="_edit.MatchKeywords" placeholder="AnyDesk, RustDesk, Ammyy Admin"></textarea>
+                            <div class="form-text">تطبیق بدون حساسیت به حروف بزرگ/کوچک و به‌صورت زیررشته (Contains) روی نام نرم‌افزار یا پروسس انجام می‌شود.</div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">سطح شدت</label>
+                            <select class="form-select" @bind="_edit.Severity">
+                                <option value="Critical">بحرانی (Critical)</option>
+                                <option value="High">زیاد (High)</option>
+                                <option value="Medium">متوسط (Medium)</option>
+                                <option value="Low">کم (Low)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">جریمه کسر از امتیاز امنیتی (۰..۱۰۰)</label>
+                            <input type="number" min="0" max="100" class="form-control ltr" @bind="_edit.ScorePenalty" />
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end pb-1">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="polEnabled" @bind="_edit.IsEnabled" />
+                                <label class="form-check-label" for="polEnabled">قانون فعال باشد</label>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">واحدهای سازمانی مستثنا (جدا با کاما)</label>
+                            <input class="form-control" @bind="_edit.ExcludedDepartments" placeholder="فناوری اطلاعات, مهندسی" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">نام سیستم‌های مستثنا (جدا با کاما)</label>
+                            <input class="form-control ltr" @bind="_edit.ExcludedMachines" placeholder="PC-ICT-01, SRV-APP-01" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">شرح / دستورالعمل رفع نقص</label>
+                            <textarea class="form-control" rows="2" @bind="_edit.Description"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary btn-sm" @onclick="CloseModal">انصراف</button>
+                    <button type="button" class="btn btn-primary btn-sm" disabled="@_busy" @onclick="SaveAsync">
+                        <i class="ti ti-device-floppy me-1"></i>ذخیره و ارزیابی ناوگان
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true, _busy, _canAuthor, _canOperate;
+    private string? _message;
+    private bool _isError;
+    private string _violationFilter = "Active", _search = "";
+    private int? _confirmDeleteId, _confirmResolveId;
+
+    private IReadOnlyList<SecurityBlacklistPolicy> _policies = [];
+    private IReadOnlyList<SecurityPolicyViolation> _violations = [];
+    private PolicyEditModel? _edit;
+
+    private sealed class PolicyEditModel
+    {
+        public int Id { get; set; }
+        public string RuleName { get; set; } = "";
+        public string RuleType { get; set; } = "Software";
+        public string MatchKeywords { get; set; } = "";
+        public string Severity { get; set; } = "High";
+        public int ScorePenalty { get; set; } = 15;
+        public string? Description { get; set; }
+        public string? ExcludedDepartments { get; set; }
+        public string? ExcludedMachines { get; set; }
+        public bool IsEnabled { get; set; } = true;
+    }
+
+    private IEnumerable<SecurityPolicyViolation> FilteredViolations
+    {
+        get
+        {
+            var s = SecurityPostureAnalyzer.NormalizeFa(_search);
+            return _violations.Where(v =>
+                (_violationFilter switch
+                {
+                    "Active" => !v.IsResolved,
+                    "Software" => v.CheckCategory == "CustomSoftware",
+                    "Deep" => v.CheckCategory != "CustomSoftware",
+                    _ => true
+                }) &&
+                (s.Length == 0 || SecurityPostureAnalyzer.NormalizeFa($"{v.MachineName} {v.Title} {v.MatchedEvidence}")
+                    .Contains(s, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var isSuper = await CurrentUser.IsSuperAdminAsync();
+        _canAuthor = isSuper || await CurrentUser.HasPermissionAsync(AppPermissions.ManageDatacenter);
+        _canOperate = isSuper || await CurrentUser.HasPermissionAsync(AppPermissions.ManageComputers);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _policies = await PolicyService.ListPoliciesAsync();
+        _violations = await PolicyService.ListViolationsAsync(activeOnly: false);
+        _loading = false;
+    }
+
+    private void OpenEdit(SecurityBlacklistPolicy? p)
+    {
+        _confirmDeleteId = null;
+        _edit = p is null
+            ? new PolicyEditModel()
+            : new PolicyEditModel
+            {
+                Id = p.Id, RuleName = p.RuleName, RuleType = p.RuleType, MatchKeywords = p.MatchKeywords,
+                Severity = p.Severity, ScorePenalty = p.ScorePenalty, Description = p.Description,
+                ExcludedDepartments = p.ExcludedDepartments, ExcludedMachines = p.ExcludedMachines, IsEnabled = p.IsEnabled
+            };
+    }
+
+    private void CloseModal() => _edit = null;
+
+    private async Task SaveAsync() => await RunBusyAsync(async () =>
+    {
+        if (_edit is null) return;
+        await PolicyService.SavePolicyAsync(new SecurityBlacklistPolicy
+        {
+            Id = _edit.Id, RuleName = _edit.RuleName, RuleType = _edit.RuleType, MatchKeywords = _edit.MatchKeywords,
+            Severity = _edit.Severity, ScorePenalty = _edit.ScorePenalty, Description = _edit.Description,
+            ExcludedDepartments = _edit.ExcludedDepartments, ExcludedMachines = _edit.ExcludedMachines, IsEnabled = _edit.IsEnabled
+        });
+        CloseModal();
+        Show("قانون ذخیره شد و ارزیابی کل ناوگان به‌روزرسانی گردید.", false);
+        await LoadAsync();
+    });
+
+    private async Task ToggleAsync(SecurityBlacklistPolicy p) => await RunBusyAsync(async () =>
+    {
+        await PolicyService.TogglePolicyAsync(p.Id, !p.IsEnabled);
+        Show($"قانون «{p.RuleName}» {(p.IsEnabled ? "غیرفعال" : "فعال")} شد و امتیازها بازمحاسبه گردید.", false);
+        await LoadAsync();
+    });
+
+    private async Task DeleteAsync(int id) => await RunBusyAsync(async () =>
+    {
+        _confirmDeleteId = null;
+        await PolicyService.DeletePolicyAsync(id);
+        Show("قانون و تخلفات وابسته حذف شد و امتیاز ناوگان بازمحاسبه گردید.", false);
+        await LoadAsync();
+    });
+
+    private async Task EvaluateAllAsync() => await RunBusyAsync(async () =>
+    {
+        var r = await PolicyService.EvaluateAllPoliciesAsync();
+        Show(r.Summary, false);
+        await LoadAsync();
+    });
+
+    private async Task ExemptAsync(SecurityPolicyViolation v) => await RunBusyAsync(async () =>
+    {
+        await PolicyService.ExemptMachineFromPolicyAsync(v.PolicyId!.Value, v.ComputerId);
+        Show($"سیستم {v.MachineName} از این قانون مستثنا شد و امتیاز آن اصلاح گردید.", false);
+        await LoadAsync();
+    });
+
+    private async Task ResolveAsync(int id) => await RunBusyAsync(async () =>
+    {
+        _confirmResolveId = null;
+        await PolicyService.ResolveViolationAsync(id);
+        Show("تخلف بسته شد. در صورت تداوم نرم‌افزار/ریسک در گزارش بعدی Agent، مجدداً باز خواهد شد.", false);
+        await LoadAsync();
+    });
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        _busy = true;
+        try { await action(); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ForbiddenAccessException or KeyNotFoundException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+}

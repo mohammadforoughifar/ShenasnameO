@@ -1,0 +1,189 @@
+@implements IDisposable
+@inject IDashboardService DashboardService
+@inject ICurrentUserContext CurrentUser
+@inject NavigationManager Navigation
+
+<li class="nav-item position-relative">
+    <button type="button" class="btn btn-sm rounded-circle p-0 d-flex align-items-center justify-content-center position-relative topbar-bell-btn"
+            title="هشدارهای سیستم" @onclick="TogglePanel" @onclick:stopPropagation="true">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        @if (_totalCount > 0)
+        {
+            <span class="position-absolute top-0 start-0 translate-middle badge rounded-pill bg-danger border border-white" style="font-size: 0.65rem; padding: 2px 5px;">@_totalCount</span>
+        }
+    </button>
+
+    @if (_isOpen)
+    {
+        <div class="position-fixed top-0 start-0 w-100 h-100" style="z-index: 100040;" @onclick="ClosePanel"></div>
+        <div class="card shadow-lg border-0 position-absolute start-0 mt-2" style="width: 350px; max-width: 92vw; z-index: 100050; border-radius: 12px; overflow: hidden;" dir="rtl">
+            <div class="card-header bg-dark text-white py-2 px-3 d-flex justify-content-between align-items-center">
+                <div class="d-flex align-items-center gap-2">
+                    <i class="ti ti-bell-ringing text-warning"></i>
+                    <span class="fw-bold small text-white">هشدارهای سیستم</span>
+                </div>
+                <button type="button" class="btn-close btn-close-white btn-sm" @onclick="ClosePanel"></button>
+            </div>
+            <div class="card-body p-2" style="max-height: 380px; overflow-y: auto; background: #f8fafc;">
+                @if (_loading)
+                {
+                    <div class="text-center py-4 text-muted small"><span class="spinner-border spinner-border-sm me-1"></span> در حال بارگذاری هشدارها...</div>
+                }
+                else if (_totalCount == 0)
+                {
+                    <div class="text-center text-muted py-4 small">
+                        <i class="ti ti-bell-off fs-1 d-block mx-auto mb-2 opacity-50"></i>
+                        هیچ هشدار یا یادآوری فعالی برای امروز ثبت نشده است.
+                    </div>
+                }
+                else
+                {
+                    @if (_canSeeComputers && _metrics!.OfflineComputers > 0)
+                    {
+                        <div class="px-2 py-1 small fw-bold text-danger border-bottom mb-1">
+                            <i class="ti ti-server-off me-1"></i>کلاینت‌های آفلاین (@_metrics.OfflineComputers مورد)
+                        </div>
+                        <div class="p-2 mb-2 bg-white rounded border border-dark shadow-xs cursor-pointer" @onclick='() => Go("/computers?status=offline")'>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <strong class="small text-dark">@_metrics.OfflineComputers سیستم بیش از ۱۵ دقیقه گزارش نداده‌اند</strong>
+                                <span class="badge bg-dark" style="font-size: 0.62rem;">آفلاین</span>
+                            </div>
+                        </div>
+                    }
+
+                    @if (_canSeeComputers && _metrics!.AtRiskComputers > 0)
+                    {
+                        <div class="px-2 py-1 small fw-bold text-danger border-bottom mb-1">
+                            <i class="ti ti-shield-exclamation me-1"></i>سیستم‌های کم‌امنیت (@_metrics.AtRiskComputers مورد)
+                        </div>
+                        @foreach (var pc in _metrics.RecentAtRiskComputers.Take(3))
+                        {
+                            <div class="p-2 mb-1 bg-white rounded border border-danger shadow-xs cursor-pointer" @onclick='() => Go($"/computer/{pc.Id}")'>
+                                <div class="d-flex justify-content-between align-items-center gap-1">
+                                    <strong class="small text-dark text-truncate ltr">@pc.MachineName</strong>
+                                    <span class="badge bg-danger" style="font-size: 0.62rem;">امتیاز @(pc.Security?.Score ?? 0)٪</span>
+                                </div>
+                                <div class="text-muted mt-1 ltr" style="font-size: 0.7rem;">IP: @pc.IPv4Address</div>
+                            </div>
+                        }
+                    }
+
+                    @if (_canSeeAlerts && _metrics!.PendingHardwareAlerts > 0)
+                    {
+                        <div class="px-2 py-1 small fw-bold text-warning-emphasis border-bottom mb-1">
+                            <i class="ti ti-usb me-1"></i>هشدار جابه‌جایی قطعه (@_metrics.PendingHardwareAlerts مورد نیازمند تایید)
+                        </div>
+                        @foreach (var alert in _metrics.RecentHardwareAlerts.Take(3))
+                        {
+                            <div class="p-2 mb-1 bg-white rounded border border-warning shadow-xs cursor-pointer" @onclick='() => Go("/hardware-alerts")'>
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <strong class="small text-dark text-truncate">@alert.SourceMachineName — @alert.ComponentType</strong>
+                                    <span class="badge bg-label-danger" style="font-size: 0.62rem;">تایید/رد</span>
+                                </div>
+                                <div class="text-muted mt-1" style="font-size: 0.69rem;">@alert.ComponentDisplayName</div>
+                            </div>
+                        }
+                    }
+
+                    @if (_canSeeLicenses && _metrics!.UpcomingLicenseExpiries.Count > 0)
+                    {
+                        <div class="px-2 py-1 small fw-bold text-info border-bottom mb-1">
+                            <i class="ti ti-world-www me-1"></i>انقضای هاست، دامین، SSL و لایسنس (@_metrics.ExpiringLicenses مورد — ≤ ۳ ماه)
+                        </div>
+                        @foreach (var item in _metrics.UpcomingLicenseExpiries.Take(4))
+                        {
+                            var days = item.ExpirationDateUtc.HasValue ? (int)Math.Ceiling((item.ExpirationDateUtc.Value - DateTime.UtcNow).TotalDays) : 0;
+                            <div class="p-2 mb-1 bg-white rounded border @(days <= 30 ? "border-danger" : "border-info") shadow-xs cursor-pointer" @onclick='() => Go("/software-licenses")'>
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <strong class="small text-dark text-truncate">@item.Title</strong>
+                                    <span class="badge @(days <= 0 ? "bg-danger" : "bg-info")" style="font-size: 0.62rem;">@(days <= 0 ? "منقضی" : $"{days} روز")</span>
+                                </div>
+                                <div class="text-muted mt-1" style="font-size: 0.68rem;">@item.Category — @item.AssignedTo</div>
+                            </div>
+                        }
+                    }
+
+                    @if (_canSeeVault && _metrics!.AgedVaultCredentials > 0)
+                    {
+                        <div class="px-2 py-1 small fw-bold text-warning-emphasis border-bottom mb-1">
+                            <i class="ti ti-clock-exclamation me-1"></i>رمزهای عبور کهنه خزانه (@_metrics.AgedVaultCredentials مورد)
+                        </div>
+                        <div class="p-2 mb-1 bg-white rounded border border-warning shadow-xs cursor-pointer" @onclick='() => Go("/infrastructure-vault")'>
+                            <div class="text-muted" style="font-size: 0.72rem;">@_metrics.AgedVaultCredentials رکورد بیش از ۹۰ روز است که رمز عبور آن‌ها تغییر نکرده است.</div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    }
+</li>
+
+@code {
+    private bool _isOpen;
+    private bool _loading;
+    private bool _loaded;
+    private DashboardMetricsDto? _metrics;
+    private bool _canSeeComputers, _canSeeAlerts, _canSeeLicenses, _canSeeVault;
+
+    private int _totalCount =>
+        (_canSeeComputers && _metrics is not null ? _metrics.OfflineComputers + _metrics.AtRiskComputers : 0) +
+        (_canSeeAlerts && _metrics is not null ? _metrics.PendingHardwareAlerts : 0) +
+        (_canSeeLicenses && _metrics is not null ? _metrics.ExpiringLicenses : 0) +
+        (_canSeeVault && _metrics is not null ? _metrics.AgedVaultCredentials : 0);
+
+    protected override void OnInitialized()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private async Task EnsureLoadedAsync()
+    {
+        if (_loaded) return;
+        _loading = true;
+        try
+        {
+            _canSeeComputers = await CurrentUser.HasPermissionAsync(AppPermissions.ViewComputers);
+            _canSeeAlerts = await CurrentUser.HasPermissionAsync(AppPermissions.ViewHardwareAlerts);
+            _canSeeLicenses = await CurrentUser.HasPermissionAsync(AppPermissions.ViewSoftwareLicenses);
+            _canSeeVault = await CurrentUser.HasPermissionAsync(AppPermissions.ViewVault);
+            if (_canSeeComputers || _canSeeAlerts || _canSeeLicenses || _canSeeVault)
+                _metrics = await DashboardService.GetMetricsAsync();
+            _loaded = true;
+        }
+        catch (ForbiddenAccessException) { }
+        finally { _loading = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && await CurrentUser.IsAuthenticatedAsync())
+        {
+            await EnsureLoadedAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task TogglePanel()
+    {
+        _isOpen = !_isOpen;
+        if (_isOpen)
+        {
+            _loaded = false;
+            await EnsureLoadedAsync();
+        }
+    }
+
+    private void ClosePanel() => _isOpen = false;
+
+    private void Go(string url)
+    {
+        _isOpen = false;
+        Navigation.NavigateTo(url);
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => _isOpen = false;
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

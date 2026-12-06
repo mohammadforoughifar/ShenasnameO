@@ -1,0 +1,191 @@
+@inherits LayoutComponentBase
+@inject IConfiguration Config
+@inject IJSRuntime JS
+
+<div class="layout-wrapper layout-content-navbar">
+    <div class="layout-container">
+        <!-- Sidebar Menu -->
+        <aside id="layout-menu" class="layout-menu menu-vertical menu bg-menu-theme">
+            <div class="app-brand demo">
+                <a href="/" class="app-brand-link">
+                    <span class="app-brand-logo demo">
+                        <svg width="32" height="22" viewBox="0 0 32 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path fill-rule="evenodd" clip-rule="evenodd" d="M0.00172773 0V6.85398C0.00172773 6.85398 -0.133178 9.01207 1.98092 10.8388L13.6912 21.9964L19.7809 21.9181L18.8042 9.88248L16.4951 7.17289L9.23799 0H0.00172773Z" fill="#7367F0"></path>
+                            <path opacity="0.06" fill-rule="evenodd" clip-rule="evenodd" d="M7.69824 16.4364L12.5199 3.23696L16.5541 7.25596L7.69824 16.4364Z" fill="#161616"></path>
+                            <path opacity="0.06" fill-rule="evenodd" clip-rule="evenodd" d="M8.07751 15.9175L13.9419 4.63989L16.5849 7.28475L8.07751 15.9175Z" fill="#161616"></path>
+                            <path fill-rule="evenodd" clip-rule="evenodd" d="M7.77295 16.3566L23.6563 0H32V6.88383C32 6.88383 31.8262 9.17836 30.6591 10.4057L19.7824 22H13.6938L7.77295 16.3566Z" fill="#7367F0"></path>
+                        </svg>
+                    </span>
+                    <span class="app-brand-text demo menu-text fw-bold ms-2 text-truncate" style="font-size: 1.05rem;">عقاب افشان</span>
+                </a>
+                <a href="javascript:void(0);" class="layout-menu-toggle menu-link text-large flex-shrink-0 ms-2">
+                    <i class="ti menu-toggle-icon d-none d-xl-block ti-sm align-middle"></i>
+                    <i class="ti ti-x d-block d-xl-none ti-sm align-middle"></i>
+                </a>
+            </div>
+
+            <div class="menu-inner-shadow"></div>
+
+            <AuthorizeView>
+                <Authorized>
+                    <NavMenu />
+                </Authorized>
+            </AuthorizeView>
+        </aside>
+        <!-- / Sidebar Menu -->
+
+        <!-- Layout page -->
+        <div class="layout-page">
+            <!-- Navbar -->
+            <nav class="layout-navbar container-xxl navbar navbar-expand-xl navbar-detached align-items-center bg-navbar-theme" id="layout-navbar">
+                <div class="layout-menu-toggle navbar-nav align-items-xl-center me-3 me-xl-0 d-xl-none">
+                    <a class="nav-item nav-link px-0 me-xl-4" href="javascript:void(0)"><i class="ti ti-menu-2 ti-sm"></i></a>
+                </div>
+
+                <div class="navbar-nav-right d-flex align-items-center justify-content-between w-100" id="navbar-collapse">
+                    <div class="navbar-nav align-items-center">
+                        <span class="fw-bold text-primary d-flex align-items-center gap-2">
+                            <i class="ti ti-activity-heartbeat fs-4"></i>
+                            <span class="d-none d-md-inline">سامانه پایش هوشمند فناوری اطلاعات و ارتباطات</span>
+                            <span class="d-inline d-md-none">مانیتورینگ هوشمند</span>
+                        </span>
+                        @if (_isDemo)
+                        {
+                            <span class="badge bg-label-warning ms-2 d-none d-lg-inline" title="حالت نمایشی با داده شبیه‌سازی‌شده و پایگاه داده SQLite">حالت دمو</span>
+                        }
+                    </div>
+
+                    <ul class="navbar-nav flex-row align-items-center ms-auto gap-2">
+                        <AuthorizeView>
+                            <Authorized Context="auth">
+                                <li class="nav-item d-none d-md-block">
+                                    <span class="topbar-clock-chip" id="live-topbar-clock">@_clockText</span>
+                                </li>
+                                <li class="nav-item">
+                                    <a href="/smart-calendar?date=@_persianIso" class="nav-item topbar-date-chip text-decoration-none" title="مشاهده تقویم هوشمند فارسی">
+                                        <span class="date-chip-icon">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                                <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+                                                <line x1="16" y1="2" x2="16" y2="6"></line>
+                                                <line x1="8" y1="2" x2="8" y2="6"></line>
+                                                <line x1="3" y1="10" x2="21" y2="10"></line>
+                                                <circle cx="12" cy="15" r="1.5" fill="currentColor"></circle>
+                                            </svg>
+                                        </span>
+                                        <span class="date-chip-text">@_persianDate</span>
+                                    </a>
+                                </li>
+
+                                <NotificationBell />
+
+                                <li class="nav-item navbar-dropdown dropdown-user dropdown">
+                                    <a class="nav-link dropdown-toggle hide-arrow d-flex align-items-center gap-2 px-2 py-1 rounded-pill user-profile-pill" href="javascript:void(0);" data-bs-toggle="dropdown">
+                                        <div class="flex-shrink-0 d-flex align-items-center justify-content-center rounded-circle" style="width: 35px; height: 35px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); color: #fff; box-shadow: 0 2px 6px rgba(99,102,241,0.3);">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                                            </svg>
+                                        </div>
+                                        <div class="d-none d-sm-flex flex-column text-end lh-sm pe-1">
+                                            <span class="fw-bold text-dark" style="font-size: 0.78rem;">@auth.User.Identity?.Name</span>
+                                            <span class="d-flex align-items-center justify-content-end gap-1 mt-1">
+                                                <span class="role-online-dot"></span>
+                                                <span class="text-muted fw-semibold" style="font-size: 0.67rem;">@(auth.User.IsInRole("SuperAdmin") ? "مدیر ارشد" : $"کارشناس {(string.IsNullOrWhiteSpace(_dept) ? "ICT" : _dept)}")</span>
+                                            </span>
+                                        </div>
+                                    </a>
+                                    <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                                        <li>
+                                            <div class="dropdown-item py-2">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <div class="flex-shrink-0 d-flex align-items-center justify-content-center rounded-circle" style="width: 34px; height: 34px; background: #6366f1; color: #fff;">
+                                                        <i class="ti ti-user"></i>
+                                                    </div>
+                                                    <div class="flex-grow-1">
+                                                        <span class="fw-bold d-block small">@auth.User.Identity?.Name</span>
+                                                        <small class="text-muted ltr">@auth.User.FindFirst("shenasname:username")?.Value</small>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </li>
+                                        <li><div class="dropdown-divider my-1"></div></li>
+                                        <li>
+                                            <form action="/account/logout" method="post" class="m-0 p-0">
+                                                <AntiforgeryToken />
+                                                <button type="submit" class="dropdown-item text-danger py-2 small w-100 text-end">
+                                                    <i class="ti ti-logout me-2"></i>خروج از حساب
+                                                </button>
+                                            </form>
+                                        </li>
+                                    </ul>
+                                </li>
+                            </Authorized>
+                            <NotAuthorized>
+                                <li class="nav-item">
+                                    <a href="/login" class="btn btn-sm btn-primary d-flex align-items-center shadow-xs"><i class="ti ti-login me-1"></i> ورود</a>
+                                </li>
+                            </NotAuthorized>
+                        </AuthorizeView>
+                    </ul>
+                </div>
+            </nav>
+            <!-- / Navbar -->
+
+            <!-- Content wrapper -->
+            <div class="content-wrapper">
+                <div class="container-xxl flex-grow-1 container-p-y">
+                    @Body
+                </div>
+
+                <footer class="content-footer footer bg-footer-theme">
+                    <div class="container-xxl">
+                        <div class="footer-container d-flex align-items-center justify-content-between py-2 flex-md-row flex-column">
+                            <div class="text-muted small">
+                                © سامانه هوشمند مدیریت تجهیزات، شناسنامه و ناوگان رایانه‌ای شرکت عقاب افشان
+                            </div>
+                        </div>
+                    </div>
+                </footer>
+                <div class="content-backdrop fade"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="layout-overlay layout-menu-toggle"></div>
+    <div class="drag-target"></div>
+</div>
+
+<AuthorizeView Policy="@AppPermissions.UseCopilot">
+    <CopilotWidget />
+</AuthorizeView>
+
+@code {
+    private bool _isDemo;
+    private string _persianDate = "";
+    private string _persianIso = "";
+    private string _clockText = "";
+    private string? _dept;
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isDemo = string.Equals(Config["App:Mode"], "Demo", StringComparison.OrdinalIgnoreCase);
+        var now = DateTime.UtcNow;
+        _persianDate = now.ToPersianFullWithDay();
+        _persianIso = now.ToPersianDate();
+        _clockText = PersianDateHelper.ToIranTime(now).ToString("HH:mm:ss");
+        if (AuthStateTask is not null)
+        {
+            var auth = await AuthStateTask;
+            _dept = auth.User.FindFirst(AppClaimTypes.Department)?.Value;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try { await JS.InvokeVoidAsync("shenasnameStartClock", (object?)null); } catch { /* prerender */ }
+        }
+    }
+}

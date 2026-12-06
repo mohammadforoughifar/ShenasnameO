@@ -1,0 +1,507 @@
+@page "/security-center"
+@attribute [Authorize(Policy = AppPermissions.ViewSecurityCenter)]
+@implements IAsyncDisposable
+@inject ISecurityCenterService CenterService
+@inject ISecurityPolicyService PolicyService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+
+<PageTitle>مدیریت امنیت کلاینت‌ها</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-shield-lock text-primary me-2"></i>مرکز امنیت و پایش DLP کلاینت‌ها</h4>
+            <p class="text-muted small mb-0">تحلیل ترکیبی ممیزی پایه (AV/FW/UAC/SMBv1)، ریسک نشت داده (ابری/USB/آپلود مشکوک)، نرم‌افزارهای ممنوعه و ممیزی عمیق زنده WinRM</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/security-policies" class="btn btn-label-danger btn-sm"><i class="ti ti-shield-cog me-1"></i>قوانین سفارشی امنیت</a>
+            @if (_canOperate)
+            {
+                <button type="button" class="btn btn-primary btn-sm" disabled="@_busy" @onclick="ReevaluateAsync">
+                    <i class="ti ti-refresh me-1 @(_busy ? "spin" : "")"></i>ارزیابی مجدد ناوگان
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    @if (_summary is not null)
+    {
+        <div class="row g-3 mb-4">
+            <div class="col-12 col-xl-8">
+                <div class="row g-3">
+                    <div class="col-6 col-md-3">
+                        <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SetFilter("Critical")'><div class="card-body py-3">
+                            <span class="text-muted small">کلاینت‌های بحرانی (&lt;۶۰)</span>
+                            <h4 class="fw-bold mb-0 mt-1 text-danger">@_summary.CriticalCount</h4>
+                        </div></div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SetFilter("Warning")'><div class="card-body py-3">
+                            <span class="text-muted small">هشدار (۶۰ تا ۷۹)</span>
+                            <h4 class="fw-bold mb-0 mt-1 text-warning">@_summary.WarningCount</h4>
+                        </div></div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SetFilter("Normal")'><div class="card-body py-3">
+                            <span class="text-muted small">عادی و سالم (≥۸۰)</span>
+                            <h4 class="fw-bold mb-0 mt-1 text-success">@_summary.NormalCount</h4>
+                        </div></div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="card border-0 shadow-sm h-100"><div class="card-body py-3">
+                            <span class="text-muted small">میانگین امتیاز امنیتی</span>
+                            <h4 class="fw-bold mb-0 mt-1 text-primary">@_summary.AverageScore <small class="fs-6 text-muted">/ ۱۰۰</small></h4>
+                        </div></div>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <div class="card border-0 shadow-sm"><div class="card-body py-2 d-flex justify-content-between align-items-center">
+                            <div><span class="text-muted small">هشدار فعال تاییدنشده</span><h5 class="fw-bold mb-0 text-danger">@_summary.ActiveAlertsCount کلاینت</h5></div>
+                            <i class="ti ti-bell-ringing fs-2 text-danger"></i>
+                        </div></div>
+                    </div>
+                    <div class="col-6 col-md-4">
+                        <div class="card border-0 shadow-sm cursor-pointer" @onclick='() => SetFilter("Dlp")'><div class="card-body py-2 d-flex justify-content-between align-items-center">
+                            <div><span class="text-muted small">آپلود مشکوک / ریموت متفرقه</span><h5 class="fw-bold mb-0 text-warning">@_summary.DlpExfiltrationCount / @_summary.UnauthorizedRemoteToolsCount</h5></div>
+                            <i class="ti ti-cloud-upload fs-2 text-warning"></i>
+                        </div></div>
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <div class="card border-0 shadow-sm cursor-pointer" @onclick='() => SetFilter("Ignored")'><div class="card-body py-2 d-flex justify-content-between align-items-center">
+                            <div><span class="text-muted small">نادیده‌گرفته‌شده / تخلف سیاست</span><h5 class="fw-bold mb-0 text-secondary">@_summary.IgnoredCount / @_summary.CustomViolationsCount</h5></div>
+                            <i class="ti ti-eye-off fs-2 text-secondary"></i>
+                        </div></div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-xl-4">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body py-2" style="height: 235px;">
+                        <canvas id="secRiskChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-transparent border-bottom py-3">
+            <div class="row g-2 align-items-center">
+                <div class="col-12 col-lg-5">
+                    <div class="btn-group btn-group-sm flex-wrap" role="group">
+                        @foreach (var f in Filters)
+                        {
+                            <button type="button" class="btn @(_filter == f.Key ? "btn-primary" : "btn-label-secondary")" @onclick="() => SetFilter(f.Key)">@f.Title</button>
+                        }
+                    </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                    <select class="form-select form-select-sm" @bind="_department" @bind:after="LoadClientsAsync">
+                        <option value="">همه واحدها</option>
+                        @foreach (var d in _departments) { <option value="@d">@d</option> }
+                    </select>
+                </div>
+                <div class="col-6 col-lg-4">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input class="form-control" placeholder="نام سیستم، کاربر، IP یا واحد..." @bind="_search" @bind:event="oninput" @onkeyup="OnSearchKey" />
+                        <button type="button" class="btn btn-primary" @onclick="LoadClientsAsync">جستجو</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>سیستم / کاربر</th>
+                        <th>واحد سازمانی</th>
+                        <th class="ltr-cell">IP / آخرین اتصال</th>
+                        <th style="min-width:125px">امتیاز امنیتی</th>
+                        <th>یافته‌های فعال و DLP</th>
+                        <th>وضعیت</th>
+                        <th class="text-center" style="min-width:160px">عملیات</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_loading)
+                    {
+                        <tr><td colspan="7" class="text-center py-5"><div class="spinner-border text-primary"></div></td></tr>
+                    }
+                    else if (_clients.Count == 0)
+                    {
+                        <tr><td colspan="7" class="text-center text-muted py-5"><i class="ti ti-shield-check text-success fs-1 d-block mb-2"></i>موردی مطابق فیلتر انتخابی یافت نشد.</td></tr>
+                    }
+                    @foreach (var c in _clients)
+                    {
+                        <tr>
+                            <td>
+                                <div class="fw-bold ltr-cell">@c.MachineName</div>
+                                <div class="text-muted" style="font-size:11px">@(c.OwnerFullName ?? "---")</div>
+                            </td>
+                            <td>@(c.DepartmentName ?? "نامشخص")</td>
+                            <td class="ltr-cell">
+                                <div>@(c.IpAddress ?? "---")</div>
+                                <div class="text-muted" style="font-size:11px">@c.LastSeenAtUtc.ToRelativePersian()</div>
+                            </td>
+                            <td>
+                                <div class="d-flex justify-content-between mb-1">
+                                    <span class="fw-bold @(c.Score < 60 ? "text-danger" : c.Score < 80 ? "text-warning" : "text-success")">@c.Score</span>
+                                    <span class="badge @Group2Ui.RiskBadge(c.Score)">@(c.RiskLevel == "Normal" ? "عادی" : c.RiskLevel == "Warning" ? "هشدار" : "بحرانی")</span>
+                                </div>
+                                <div class="progress" style="height:5px"><div class="progress-bar @Group2Ui.ScoreProgressColor(c.Score)" style="width:@c.Score%"></div></div>
+                            </td>
+                            <td>
+                                <div class="d-flex flex-wrap gap-1" style="max-width:340px">
+                                    @if (c.SuspiciousUploadDetected) { <span class="badge bg-label-danger"><i class="ti ti-cloud-upload"></i> آپلود مشکوک</span> }
+                                    @if (!string.IsNullOrWhiteSpace(c.ActiveVpnTools)) { <span class="badge bg-label-danger"><i class="ti ti-shield-off"></i> VPN</span> }
+                                    @if (c.ConnectedUsbDrivesCount > 0) { <span class="badge bg-label-info"><i class="ti ti-usb"></i> USB (@c.ConnectedUsbDrivesCount)</span> }
+                                    @foreach (var v in c.Vulnerabilities.Where(v => !v.IsAcknowledged).Take(3))
+                                    {
+                                        <span class="badge @Group2Ui.SeverityBadge(v.Severity)" title="@v.Description">@Truncate(v.Title, 28)</span>
+                                    }
+                                    @if (c.UnacknowledgedCount > 3) { <span class="badge bg-label-dark">+@(c.UnacknowledgedCount - 3)</span> }
+                                    @if (c.UnacknowledgedCount == 0) { <span class="text-success"><i class="ti ti-check"></i> بدون هشدار تاییدنشده</span> }
+                                </div>
+                            </td>
+                            <td>
+                                @if (c.IsIgnored) { <span class="badge bg-label-secondary"><i class="ti ti-eye-off me-1"></i>نادیده‌گرفته‌شده</span> }
+                                else if (c.UnacknowledgedCount > 0) { <span class="badge bg-label-warning">نیازمند اقدام</span> }
+                                else { <span class="badge bg-label-success">پایش‌شده</span> }
+                            </td>
+                            <td class="text-center">
+                                <div class="d-flex justify-content-center gap-1">
+                                    <button type="button" class="btn btn-xs btn-label-primary" @onclick="() => OpenDetailAsync(c.ComputerId)">
+                                        <i class="ti ti-zoom-scan"></i> جزئیات و ممیزی
+                                    </button>
+                                    @if (_canOperate)
+                                    {
+                                        @if (c.IsIgnored)
+                                        {
+                                            <button type="button" class="btn btn-xs btn-label-warning" disabled="@_busy" @onclick="() => UnignoreAsync(c.ComputerId)">لغو نادیده‌گیری</button>
+                                        }
+                                        else if (c.UnacknowledgedCount > 0)
+                                        {
+                                            @if (_confirmIgnoreId == c.ComputerId)
+                                            {
+                                                <button type="button" class="btn btn-xs btn-warning" disabled="@_busy" @onclick="() => IgnoreAsync(c.ComputerId)">تایید؟</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => _confirmIgnoreId = c.ComputerId">نادیده گرفتن</button>
+                                            }
+                                        }
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@* ==================== Client Detail & Live Deep Audit Modal ==================== *@
+@if (_detail is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseDetail"></div>
+    <div class="shenasname-modal" @onclick="CloseDetail">
+        <div class="modal-dialog modal-xl modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-1">
+                            <i class="ti ti-device-desktop-analytics me-2 text-primary"></i>پرونده امنیتی <span class="ltr-cell">@_detail.MachineName</span>
+                            <span class="badge @Group2Ui.RiskBadge(_detail.Score) ms-2">امتیاز: @_detail.Score</span>
+                        </h5>
+                        <div class="small text-muted">@(_detail.OwnerFullName ?? "---") • @(_detail.DepartmentName ?? "---") • <span class="ltr">@(_detail.IpAddress ?? "---")</span></div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseDetail"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2 small mb-3">
+                        @PostureChip("آنتی‌ویروس", _detail.AntivirusEnabled, _detail.AntivirusUpToDate ? (_detail.AntivirusName ?? "به‌روز") : "پترن قدیمی!")
+                        @PostureChip("فایروال ویندوز", _detail.FirewallEnabled, _detail.FirewallEnabled ? "فعال" : "غیرفعال")
+                        @PostureChip("BitLocker", _detail.BitLockerEnabled, _detail.BitLockerEnabled ? "رمزنگاری‌شده" : "بدون رمزنگاری")
+                        @PostureChip("پروتکل SMBv1", !_detail.SmbV1Enabled, !_detail.SmbV1Enabled ? "غیرفعال (امن)" : "فعال (ناامن!)")
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(_detail.ActiveCloudStorages) || !string.IsNullOrWhiteSpace(_detail.ActiveVpnTools) || _detail.ConnectedUsbDrivesCount > 0 || _detail.SuspiciousUploadDetected)
+                    {
+                        <div class="border border-warning rounded-3 p-3 mb-3 small bg-label-warning">
+                            <div class="fw-bold mb-2"><i class="ti ti-radar-2 me-1"></i>شواهد DLP و تبادل داده:</div>
+                            <div class="row g-2">
+                                @if (!string.IsNullOrWhiteSpace(_detail.ActiveCloudStorages)) { <div class="col-md-6"><strong>ابر / ریموت فعال:</strong> <span class="ltr-cell">@_detail.ActiveCloudStorages</span></div> }
+                                @if (!string.IsNullOrWhiteSpace(_detail.ActiveVpnTools)) { <div class="col-md-6"><strong>ابزار VPN:</strong> <span class="ltr-cell">@_detail.ActiveVpnTools</span></div> }
+                                <div class="col-md-6"><strong>حافظه USB متصل:</strong> @_detail.ConnectedUsbDrivesCount عدد</div>
+                                <div class="col-md-6"><strong>آپلود مشکوک:</strong> @(_detail.SuspiciousUploadDetected ? "بله — بررسی فوری" : "خیر")</div>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                        <h6 class="fw-bold mb-0"><i class="ti ti-bug me-1 text-danger"></i>یافته‌های آسیب‌پذیری (@_detail.Vulnerabilities.Count)</h6>
+                        <div class="d-flex flex-wrap gap-1">
+                            @if (_canOperate)
+                            {
+                                <button type="button" class="btn btn-xs btn-label-danger" disabled="@_auditing" @onclick="RunDeepAuditAsync">
+                                    <i class="ti ti-radar me-1 @(_auditing ? "spin" : "")"></i>@(_auditing ? "در حال ممیزی زنده..." : "اجرای ممیزی عمیق زنده (WinRM)")
+                                </button>
+                                @if (_detail.IsIgnored)
+                                {
+                                    <button type="button" class="btn btn-xs btn-label-warning" disabled="@_busy" @onclick="() => UnignoreAsync(_detail.ComputerId, true)">لغو نادیده‌گیری</button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-xs btn-label-secondary" disabled="@_busy" @onclick="() => IgnoreAsync(_detail.ComputerId, true)">نادیده گرفتن یافته‌های فعلی</button>
+                                }
+                            }
+                        </div>
+                    </div>
+
+                    <div class="list-group list-group-flush border rounded-3 mb-3" style="max-height:260px; overflow-y:auto">
+                        @if (_detail.Vulnerabilities.Count == 0)
+                        {
+                            <div class="list-group-item text-center text-success py-3"><i class="ti ti-circle-check me-1"></i>هیچ آسیب‌پذیری فعالی ثبت نشده است.</div>
+                        }
+                        @foreach (var v in _detail.Vulnerabilities)
+                        {
+                            <div class="list-group-item small @(v.IsAcknowledged ? "opacity-75" : "")">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div>
+                                        <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                            <span class="badge @Group2Ui.SeverityBadge(v.Severity)">@Group2Ui.SeverityFa(v.Severity)</span>
+                                            <span class="badge bg-label-secondary">@Group2Ui.CategoryFa(v.Category)</span>
+                                            @if (v.ScorePenalty > 0) { <span class="badge bg-label-dark ltr">-@v.ScorePenalty</span> }
+                                            <strong>@v.Title</strong>
+                                        </div>
+                                        <div class="text-muted" style="word-break:break-word">@v.Description</div>
+                                        @if (v.IsAcknowledged)
+                                        {
+                                            <div class="text-info mt-1" style="font-size:11px"><i class="ti ti-check"></i> تایید شده توسط @v.AcknowledgedBy در @v.AcknowledgedAtUtc?.ToPersianShortDateTime()</div>
+                                        }
+                                    </div>
+                                    @if (_canOperate)
+                                    {
+                                        <button type="button" class="btn btn-xs flex-shrink-0 @(v.IsAcknowledged ? "btn-label-secondary" : "btn-label-success")" disabled="@_busy"
+                                                @onclick="() => ToggleAckAsync(v)">
+                                            @(v.IsAcknowledged ? "لغو تایید" : "تایید یافته")
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    @if (_deepReport is not null)
+                    {
+                        <div class="border rounded-3 p-3 small">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="fw-bold mb-0"><i class="ti ti-radar-2 me-1 text-info"></i>نتیجه ممیزی عمیق زنده (@_deepReport.Transport)</h6>
+                                <span class="text-muted">@_deepReport.AuditedAtUtc.ToPersianShortDateTime()</span>
+                            </div>
+                            @if (!_deepReport.RemoteQuerySucceeded)
+                            {
+                                <div class="alert alert-danger py-2 mb-0">@_deepReport.ErrorMessage</div>
+                            }
+                            else
+                            {
+                                <div class="row g-2">
+                                    <div class="col-md-6"><strong>ادمین‌های محلی غیرمجاز:</strong> <span class="ltr-cell @(_deepReport.UnauthorizedLocalAdmins.Count > 0 ? "text-danger fw-bold" : "text-success")">@(_deepReport.UnauthorizedLocalAdmins.Count > 0 ? string.Join("، ", _deepReport.UnauthorizedLocalAdmins) : "هیچ‌کدام")</span></div>
+                                    <div class="col-md-6"><strong>پروکسی سیستم:</strong> @(_deepReport.ProxyEnabled ? $"فعال ({_deepReport.ProxyServer})" : "غیرفعال")</div>
+                                    <div class="col-md-6"><strong>کارت‌های VPN:</strong> <span class="ltr-cell">@(_deepReport.VpnAdapters.Count > 0 ? string.Join("، ", _deepReport.VpnAdapters) : "ندارد")</span></div>
+                                    <div class="col-md-6"><strong>آخرین وصله ویندوز:</strong> @(_deepReport.LastWindowsUpdateDateUtc?.ToPersianDate() ?? "یافت نشد")</div>
+                                    <div class="col-md-6"><strong>SMBv1 / Guest:</strong> @(_deepReport.SmbV1Enabled ? "SMBv1 فعال!" : "SMBv1 خاموش") / @(_deepReport.GuestAccountEnabled ? "Guest فعال!" : "Guest خاموش")</div>
+                                    <div class="col-md-6"><strong>تخلفات فعال ثبت‌شده:</strong> @_deepReport.TotalViolationsRecorded</div>
+                                    @if (_deepReport.SuspiciousScheduledTasks.Count > 0)
+                                    {
+                                        <div class="col-12"><strong class="text-warning">تسک‌های مشکوک:</strong><ul class="mb-0 ltr-cell ps-3">@foreach (var t in _deepReport.SuspiciousScheduledTasks) { <li>@t</li> }</ul></div>
+                                    }
+                                    @if (_deepReport.MatchedForbiddenServicesOrProcesses.Count > 0)
+                                    {
+                                        <div class="col-12"><strong class="text-danger">پروسس/سرویس ممنوعه فعال:</strong> <span class="ltr-cell">@string.Join(" | ", _deepReport.MatchedForbiddenServicesOrProcesses)</span></div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary btn-sm" @onclick="CloseDetail">بستن</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly (string Key, string Title)[] Filters =
+    [
+        ("Active", "هشدارهای فعال"), ("Critical", "بحرانی"), ("Dlp", "DLP و نشت داده"),
+        ("Warning", "هشدار"), ("Normal", "عادی"), ("Ignored", "نادیده‌گرفته‌شده"), ("All", "همه کلاینت‌ها")
+    ];
+
+    private bool _loading = true, _busy, _canOperate, _auditing, _jsInitialized, _chartsDirty;
+    private string? _message;
+    private bool _isError;
+    private string _filter = "Active", _search = "", _department = "";
+    private int? _confirmIgnoreId;
+
+    private SecurityCenterSummaryDto? _summary;
+    private IReadOnlyList<ClientSecurityPostureDto> _clients = [];
+    private readonly SortedSet<string> _departments = new(StringComparer.Ordinal);
+    private ClientSecurityPostureDto? _detail;
+    private LiveDeepSecurityAuditReport? _deepReport;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canOperate = await CurrentUser.IsSuperAdminAsync() ||
+                      await CurrentUser.HasPermissionAsync(AppPermissions.ManageComputers) ||
+                      await CurrentUser.HasPermissionAsync(AppPermissions.ManageDatacenter);
+        await RefreshAllAsync();
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        _summary = await CenterService.GetSummaryAsync();
+        await LoadClientsAsync();
+        _chartsDirty = true;
+        _loading = false;
+    }
+
+    private async Task LoadClientsAsync()
+    {
+        _clients = await CenterService.ListClientsAsync(_filter, _search, string.IsNullOrEmpty(_department) ? null : _department);
+        foreach (var d in _clients.Select(c => c.DepartmentName).Where(d => !string.IsNullOrWhiteSpace(d)))
+            _departments.Add(d!.Trim());
+        _loading = false;
+    }
+
+    private async Task SetFilter(string f)
+    {
+        _filter = f;
+        _confirmIgnoreId = null;
+        _loading = true;
+        await LoadClientsAsync();
+    }
+
+    private async Task OnSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await LoadClientsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) _jsInitialized = true;
+        if (_chartsDirty && _summary is not null)
+        {
+            _chartsDirty = false;
+            try
+            {
+                await JS.InvokeVoidAsync("shenasnameRenderSecurityCenterCharts", new
+                {
+                    risks = new[] { _summary.NormalCount, _summary.WarningCount, _summary.CriticalCount, _summary.IgnoredCount }
+                });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JSDisconnectedException) { }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_jsInitialized) return;
+        try { await JS.InvokeVoidAsync("shenasnameDestroyGroup2Charts"); }
+        catch (Exception ex) when (ex is InvalidOperationException or JSDisconnectedException) { }
+    }
+
+    private async Task OpenDetailAsync(int computerId)
+    {
+        _deepReport = null;
+        _detail = await CenterService.GetClientDetailAsync(computerId);
+    }
+
+    private void CloseDetail() { _detail = null; _deepReport = null; }
+
+    private async Task ToggleAckAsync(SecurityVulnerability v) => await RunBusyAsync(async () =>
+    {
+        await CenterService.AcknowledgeVulnerabilityAsync(v.Id, !v.IsAcknowledged);
+        await ReloadDetailAndListAsync(v.ComputerId);
+    });
+
+    private async Task IgnoreAsync(int computerId, bool keepModal = false) => await RunBusyAsync(async () =>
+    {
+        _confirmIgnoreId = null;
+        await CenterService.IgnoreComputerAsync(computerId);
+        Show("هشدارهای فعلی کلاینت نادیده گرفته شد؛ با بروز ریسک جدید یا افت امتیاز، به‌صورت خودکار دوباره فعال می‌شود.", false);
+        await RefreshAllAsync();
+        if (keepModal) _detail = await CenterService.GetClientDetailAsync(computerId);
+    });
+
+    private async Task UnignoreAsync(int computerId, bool keepModal = false) => await RunBusyAsync(async () =>
+    {
+        await CenterService.UnignoreComputerAsync(computerId);
+        Show("حالت نادیده‌گیری برداشته شد و هشدارها دوباره فعال شدند.", false);
+        await RefreshAllAsync();
+        if (keepModal) _detail = await CenterService.GetClientDetailAsync(computerId);
+    });
+
+    private async Task RunDeepAuditAsync()
+    {
+        if (_detail is null) return;
+        _auditing = true;
+        try
+        {
+            var pcId = _detail.ComputerId;
+            _deepReport = await PolicyService.RunLiveDeepAuditAsync(pcId);
+            Show(_deepReport.RemoteQuerySucceeded
+                ? $"ممیزی زنده {_deepReport.MachineName} تکمیل شد و امتیاز امنیتی به‌روزرسانی گردید."
+                : $"ارتباط زنده برقرار نشد: {_deepReport.ErrorMessage}", !_deepReport.RemoteQuerySucceeded);
+            _summary = await CenterService.GetSummaryAsync();
+            _chartsDirty = true;
+            await LoadClientsAsync();
+            _detail = await CenterService.GetClientDetailAsync(pcId);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ForbiddenAccessException or KeyNotFoundException) { Show(ex.Message, true); }
+        finally { _auditing = false; }
+    }
+
+    private async Task ReevaluateAsync() => await RunBusyAsync(async () =>
+    {
+        var r = await CenterService.ReevaluateFleetAsync();
+        Show($"ارزیابی {r.ComputersEvaluated} کلاینت انجام شد ({r.ActiveViolations} تخلف سیاست فعال).", false);
+        await RefreshAllAsync();
+    });
+
+    private async Task ReloadDetailAndListAsync(int computerId)
+    {
+        _detail = await CenterService.GetClientDetailAsync(computerId);
+        await LoadClientsAsync();
+    }
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        _busy = true;
+        try { await action(); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ForbiddenAccessException or KeyNotFoundException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+    private static string Truncate(string? s, int n) => string.IsNullOrEmpty(s) ? "" : s.Length <= n ? s : s[..n] + "…";
+
+    private static RenderFragment PostureChip(string label, bool ok, string value) => @<div class="col-6 col-md-3">
+        <div class="border rounded-3 p-2 d-flex justify-content-between align-items-center">
+            <span class="text-muted">@label</span>
+            <span class="badge @(ok ? "bg-label-success" : "bg-label-danger")">@value</span>
+        </div>
+    </div>;
+}

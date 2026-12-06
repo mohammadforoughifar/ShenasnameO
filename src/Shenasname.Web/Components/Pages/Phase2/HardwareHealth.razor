@@ -1,0 +1,587 @@
+@page "/hardware-health"
+@attribute [Authorize(Policy = AppPermissions.ViewHardwareReports)]
+@implements IAsyncDisposable
+@inject IHardwareHealthService HwService
+@inject ICurrentUserContext CurrentUser
+@inject IJSRuntime JS
+
+<PageTitle>سلامت سخت‌افزار و گلوگاه‌ها</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-cpu-2 text-info me-2"></i>سلامت سخت‌افزار، دیسک‌ها و گلوگاه‌های ناوگان</h4>
+            <p class="text-muted small mb-0">تحلیل خودکار S.M.A.R.T و فرسودگی SSD، دمای دیسک، فضای آزاد درایو سیستم، کمبود RAM و سازگاری سخت‌افزار با نیاز واحدها</p>
+        </div>
+        @if (_canResolve)
+        {
+            <button type="button" class="btn btn-primary btn-sm" disabled="@_busy" @onclick="RefreshDiagnosticsAsync">
+                <i class="ti ti-refresh me-1 @(_busy ? "spin" : "")"></i>تحلیل مجدد داده‌های موجود
+            </button>
+        }
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    @* ==================== Disk Risk KPIs ==================== *@
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-xl">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SwitchDiskFilter("critical")'>
+                <div class="card-body py-3">
+                    <span class="text-muted small">دیسک در آستانه خرابی</span>
+                    <div class="d-flex justify-content-between align-items-end mt-1">
+                        <h4 class="fw-bold mb-0 text-danger">@_kpis.FailingDisks</h4>
+                        <i class="ti ti-disc-off fs-3 text-danger"></i>
+                    </div>
+                    <small class="text-muted" style="font-size:11px">PredFail / Unhealthy</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SwitchDiskFilter("warning")'>
+                <div class="card-body py-3">
+                    <span class="text-muted small">SSD فرسوده (عمر ≤۱۰٪)</span>
+                    <div class="d-flex justify-content-between align-items-end mt-1">
+                        <h4 class="fw-bold mb-0 text-warning">@_kpis.WornSsds</h4>
+                        <i class="ti ti-battery-1 fs-3 text-warning"></i>
+                    </div>
+                    <small class="text-muted" style="font-size:11px">نیازمند تعویض برنامه‌ریزی‌شده</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SwitchTab("bottlenecks")'>
+                <div class="card-body py-3">
+                    <span class="text-muted small">ویندوز روی HDD مکانیکی</span>
+                    <div class="d-flex justify-content-between align-items-end mt-1">
+                        <h4 class="fw-bold mb-0 text-warning">@_kpis.HddBootBottlenecks</h4>
+                        <i class="ti ti-device-floppy fs-3 text-warning"></i>
+                    </div>
+                    <small class="text-muted" style="font-size:11px">ارتقا به SSD (Quick Win)</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SwitchTab("bottlenecks")'>
+                <div class="card-body py-3">
+                    <span class="text-muted small">گلوگاه حافظه RAM</span>
+                    <div class="d-flex justify-content-between align-items-end mt-1">
+                        <h4 class="fw-bold mb-0 text-danger">@_kpis.RamBottlenecks</h4>
+                        <i class="ti ti-cpu fs-3 text-danger"></i>
+                    </div>
+                    <small class="text-muted" style="font-size:11px">Win10/11 با ≤۴GB یا کانال تکی</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer" @onclick='() => SwitchDiskFilter("warning")'>
+                <div class="card-body py-3">
+                    <span class="text-muted small">دمای خطرناک دیسک (≥۶۰°C)</span>
+                    <div class="d-flex justify-content-between align-items-end mt-1">
+                        <h4 class="fw-bold mb-0 text-danger">@_kpis.OverheatingDisks</h4>
+                        <i class="ti ti-temperature-plus fs-3 text-danger"></i>
+                    </div>
+                    <small class="text-muted" style="font-size:11px">بررسی خنک‌کننده / گردوغبار</small>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-transparent border-bottom-0 pb-0">
+            <ul class="nav nav-tabs card-header-tabs flex-wrap" role="tablist">
+                <li class="nav-item"><button type="button" class="nav-link @(_tab == "tiers" ? "active" : "")" @onclick='() => SwitchTab("tiers")'><i class="ti ti-chart-donut me-1"></i>سطح‌بندی ناوگان</button></li>
+                <li class="nav-item"><button type="button" class="nav-link @(_tab == "bottlenecks" ? "active" : "")" @onclick='() => SwitchTab("bottlenecks")'><i class="ti ti-activity me-1"></i>گلوگاه‌ها <span class="badge bg-danger rounded-pill ms-1">@_bottlenecks.Count(b => !b.IsResolved)</span></button></li>
+                <li class="nav-item"><button type="button" class="nav-link @(_tab == "disks" ? "active" : "")" @onclick='() => SwitchTab("disks")'><i class="ti ti-server-2 me-1"></i>سلامت دیسک‌ها (@_disks.Count)</button></li>
+                <li class="nav-item"><button type="button" class="nav-link @(_tab == "mismatches" ? "active" : "")" @onclick='() => SwitchTab("mismatches")'><i class="ti ti-scale me-1"></i>ناهماهنگی منابع (@(_metrics?.MismatchAlerts.Count ?? 0))</button></li>
+            </ul>
+        </div>
+        <div class="card-body pt-4">
+            @if (_loading)
+            {
+                <div class="text-center py-5"><div class="spinner-border text-primary"></div></div>
+            }
+            else if (_tab == "tiers" && _metrics is not null)
+            {
+                <div class="row g-4 mb-4">
+                    <div class="col-12 col-lg-8">
+                        <div class="row g-3">
+                            <div class="col-12 col-md-4">
+                                <div class="border rounded-3 p-3 h-100 cursor-pointer @(_tierFilter == HardwareTier.HighEnd ? "border-success shadow-sm" : "")" @onclick="() => FilterTierAsync(HardwareTier.HighEnd)">
+                                    <div class="d-flex justify-content-between mb-2"><span class="fw-bold text-success">مدرن و قدرتمند</span><span class="badge bg-label-success">@_metrics.HighEndPercent%</span></div>
+                                    <h3 class="fw-bold mb-1">@_metrics.HighEndCount <small class="text-muted fs-6">سیستم</small></h3>
+                                    <p class="text-muted small mb-0">پردازنده نسل جدید + RAM ≥۱۶GB + SSD</p>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-4">
+                                <div class="border rounded-3 p-3 h-100 cursor-pointer @(_tierFilter == HardwareTier.StandardOffice ? "border-primary shadow-sm" : "")" @onclick="() => FilterTierAsync(HardwareTier.StandardOffice)">
+                                    <div class="d-flex justify-content-between mb-2"><span class="fw-bold text-primary">اداری استاندارد</span><span class="badge bg-label-primary">@_metrics.StandardPercent%</span></div>
+                                    <h3 class="fw-bold mb-1">@_metrics.StandardCount <small class="text-muted fs-6">سیستم</small></h3>
+                                    <p class="text-muted small mb-0">مناسب امور اداری معمولی و مرورگر</p>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-4">
+                                <div class="border rounded-3 p-3 h-100 cursor-pointer @(_tierFilter == HardwareTier.Outdated ? "border-danger shadow-sm" : "")" @onclick="() => FilterTierAsync(HardwareTier.Outdated)">
+                                    <div class="d-flex justify-content-between mb-2"><span class="fw-bold text-danger">منسوخ / ضعیف</span><span class="badge bg-label-danger">@_metrics.OutdatedPercent%</span></div>
+                                    <h3 class="fw-bold mb-1">@_metrics.OutdatedCount <small class="text-muted fs-6">سیستم</small></h3>
+                                    <p class="text-muted small mb-0">CPU قدیمی یا RAM ≤۴GB — کاندید تعویض</p>
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <div class="alert alert-info py-2 small mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <span>
+                                        <i class="ti ti-bulb me-1"></i>
+                                        فرصت‌های ارتقای سریع: <strong>@_metrics.SsdUpgradeCandidatesCount</strong> کاندید تعویض هارد با SSD و <strong>@_metrics.RamUpgradeCandidatesCount</strong> کاندید ارتقای RAM
+                                        | آنلاین: @_metrics.OnlineCount از @_metrics.TotalComputers
+                                    </span>
+                                    <button type="button" class="btn btn-xs btn-label-primary" @onclick="() => FilterTierAsync(HardwareTier.All)">نمایش همه سیستم‌ها</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-lg-4">
+                        <div style="height:240px"><canvas id="hwTierChart"></canvas></div>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>سیستم / کاربر</th>
+                                <th>واحد</th>
+                                <th>پردازنده</th>
+                                <th class="text-center">RAM</th>
+                                <th>ذخیره‌ساز</th>
+                                <th>سیستم‌عامل</th>
+                                <th>سطح</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_tierComputers.Count == 0)
+                            {
+                                <tr><td colspan="7" class="text-center text-muted py-4">سیستمی در این سطح یافت نشد.</td></tr>
+                            }
+                            @foreach (var pc in _tierComputers)
+                            {
+                                var tier = HardwareDiagnosticsAnalyzer.ClassifyTier(pc, pc.Disks.ToList());
+                                <tr>
+                                    <td>
+                                        <div class="fw-bold ltr-cell">@pc.MachineName</div>
+                                        <div class="text-muted" style="font-size:11px">@(pc.PersonnelFullName ?? pc.CurrentUser ?? "---")</div>
+                                    </td>
+                                    <td>@(pc.DepartmentName ?? "---")</td>
+                                    <td><div class="text-truncate ltr-cell" style="max-width:250px" title="@pc.CpuName">@(pc.CpuName ?? "---")</div><div class="text-muted" style="font-size:11px">@pc.CpuCores هسته</div></td>
+                                    <td class="text-center"><span class="badge @(pc.TotalRamGB <= 4 ? "bg-label-danger" : pc.TotalRamGB < 8 ? "bg-label-warning" : "bg-label-success") ltr">@pc.TotalRamGB GB</span></td>
+                                    <td class="ltr-cell">@(pc.Disks.Count == 0 ? "---" : string.Join(" + ", pc.Disks.Select(d => $"{(d.IsSsd ? "SSD" : "HDD")} {d.SizeGB}GB")))</td>
+                                    <td><div class="text-truncate" style="max-width:170px" title="@pc.OperatingSystem">@(pc.OperatingSystem ?? "---")</div></td>
+                                    <td>@TierBadge(tier)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else if (_tab == "bottlenecks")
+            {
+                <div class="row g-2 mb-3">
+                    <div class="col-12 col-md-4">
+                        <div class="btn-group btn-group-sm">
+                            <button type="button" class="btn @(!_includeResolved ? "btn-primary" : "btn-label-secondary")" @onclick="() => ToggleIncludeResolved(false)">فقط فعال</button>
+                            <button type="button" class="btn @(_includeResolved ? "btn-primary" : "btn-label-secondary")" @onclick="() => ToggleIncludeResolved(true)">همه (شامل رفع‌شده)</button>
+                        </div>
+                    </div>
+                    <div class="col-12 col-md-4 ms-md-auto">
+                        <select class="form-select form-select-sm" @bind="_bottleneckType" @bind:after="LoadBottlenecksAsync">
+                            <option value="">همه انواع گلوگاه</option>
+                            <option value="StorageBottleneck">دیسک / ذخیره‌ساز</option>
+                            <option value="RamBottleneck">حافظه RAM</option>
+                            <option value="ThermalBottleneck">حرارتی</option>
+                            <option value="CpuBottleneck">پردازنده</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>سیستم</th>
+                                <th>نوع</th>
+                                <th>مشکل تشخیص‌داده‌شده</th>
+                                <th>اقدام پیشنهادی</th>
+                                <th>شدت / زمان</th>
+                                @if (_canResolve) { <th>وضعیت</th> }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_bottlenecks.Count == 0)
+                            {
+                                <tr><td colspan="@(_canResolve ? 6 : 5)" class="text-center text-success py-4"><i class="ti ti-circle-check fs-2 d-block mb-1"></i>گلوگاهی یافت نشد.</td></tr>
+                            }
+                            @foreach (var b in _bottlenecks)
+                            {
+                                <tr class="@(b.IsResolved ? "opacity-75" : "")">
+                                    <td class="fw-bold ltr-cell">@(b.Computer?.MachineName ?? $"#{b.ComputerId}")</td>
+                                    <td><span class="badge bg-label-secondary">@Group2Ui.BottleneckTypeFa(b.BottleneckType)</span></td>
+                                    <td style="max-width:320px">@b.DetectedIssue</td>
+                                    <td class="text-primary" style="max-width:260px">@b.RecommendedAction</td>
+                                    <td>
+                                        <span class="badge @Group2Ui.SeverityBadge(b.Severity)">@Group2Ui.SeverityFa(b.Severity)</span>
+                                        <div class="text-muted mt-1" style="font-size:11px">@b.DetectedAtUtc.ToPersianShortDateTime()</div>
+                                    </td>
+                                    @if (_canResolve)
+                                    {
+                                        <td>
+                                            @if (b.IsResolved)
+                                            {
+                                                <div class="mb-1 text-success" style="font-size:11px"><i class="ti ti-check"></i> @b.ResolvedBy</div>
+                                                <button type="button" class="btn btn-xs btn-label-warning" disabled="@_busy" @onclick="() => ResolveBottleneckAsync(b.Id, false)">بازگشایی</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" class="btn btn-xs btn-label-success" disabled="@_busy" @onclick="() => ResolveBottleneckAsync(b.Id, true)">
+                                                    <i class="ti ti-check"></i> علامت رفع شد
+                                                </button>
+                                            }
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else if (_tab == "disks")
+            {
+                <div class="row g-2 mb-3">
+                    <div class="col-12 col-lg-7">
+                        <div class="btn-group btn-group-sm flex-wrap">
+                            @foreach (var (k, label) in DiskFilters)
+                            {
+                                <button type="button" class="btn @(_diskFilter == k ? "btn-primary" : "btn-label-secondary")" @onclick="() => SwitchDiskFilter(k)">@label</button>
+                            }
+                        </div>
+                    </div>
+                    <div class="col-12 col-lg-5">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text"><i class="ti ti-search"></i></span>
+                            <input class="form-control" placeholder="نام سیستم، کاربر، مدل یا سریال دیسک..." @bind="_diskSearch" @bind:event="oninput" @onkeyup="OnDiskSearchKey" />
+                            <button type="button" class="btn btn-primary" @onclick="LoadDisksAsync">جستجو</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>سیستم / واحد</th>
+                                <th>مدل دیسک و نوع</th>
+                                <th class="text-center">ظرفیت</th>
+                                <th class="text-center">S.M.A.R.T</th>
+                                <th style="min-width:120px">عمر باقی‌مانده / سلامت</th>
+                                <th class="text-center">دما</th>
+                                <th class="text-center">فضای آزاد</th>
+                                <th>آخرین گزارش</th>
+                                <th class="text-center">تاریخچه</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_disks.Count == 0)
+                            {
+                                <tr><td colspan="9" class="text-center text-muted py-4">دیسکی مطابق فیلتر یافت نشد.</td></tr>
+                            }
+                            @foreach (var d in _disks)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-bold ltr-cell">@d.MachineName</div>
+                                        <div class="text-muted" style="font-size:11px">@(d.OwnerFullName ?? "---") • @(d.DepartmentName ?? "---")</div>
+                                    </td>
+                                    <td>
+                                        <div class="ltr-cell">@d.Model</div>
+                                        <span class="badge @(d.MediaType is "SSD" or "NVMe" ? "bg-label-primary" : "bg-label-secondary") ltr">@d.MediaType</span>
+                                    </td>
+                                    <td class="text-center ltr">@d.SizeGB GB</td>
+                                    <td class="text-center"><span class="badge @Group2Ui.SmartBadge(d.SmartStatus) ltr">@d.SmartStatus</span></td>
+                                    <td>
+                                        @if (d.HealthPercent.HasValue)
+                                        {
+                                            <div class="d-flex justify-content-between mb-1"><span>@(d.HealthPercent.Value)%</span></div>
+                                            <div class="progress" style="height:5px"><div class="progress-bar @(d.HealthPercent.Value <= 10 ? "bg-danger" : d.HealthPercent.Value <= 25 ? "bg-warning" : "bg-success")" style="width:@d.HealthPercent.Value%"></div></div>
+                                        }
+                                        else { <span class="text-muted">---</span> }
+                                    </td>
+                                    <td class="text-center">
+                                        @if (d.TemperatureC.HasValue)
+                                        {
+                                            <span class="badge @(d.TemperatureC.Value >= 60 ? "bg-label-danger" : d.TemperatureC.Value >= 50 ? "bg-label-warning" : "bg-label-success") ltr">@d.TemperatureC.Value°C</span>
+                                        }
+                                        else { <span class="text-muted">---</span> }
+                                    </td>
+                                    <td class="text-center">
+                                        @if (d.FreePercent.HasValue)
+                                        {
+                                            <span class="badge @((d.EstimatedFreeGb < 10 || d.FreePercent < 10) ? "bg-label-danger" : "bg-label-secondary") ltr">
+                                                @(d.EstimatedFreeGb?.ToString("0.#") ?? "?") GB (@d.FreePercent%)
+                                            </span>
+                                        }
+                                        else { <span class="text-muted">---</span> }
+                                    </td>
+                                    <td>@d.LastSeenAtUtc.ToRelativePersian()</td>
+                                    <td class="text-center">
+                                        <button type="button" class="btn btn-xs btn-label-info" @onclick="() => OpenSnapshotsAsync(d)"><i class="ti ti-history"></i> روند</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else if (_tab == "mismatches" && _metrics is not null)
+            {
+                <div class="alert alert-secondary py-2 small">سیستم‌هایی که توان سخت‌افزاری آن‌ها با نیاز واحد سازمانی (مهندسی/فنی در مقابل اداری) همخوانی ندارد:</div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr><th>سیستم</th><th>واحد / کاربر</th><th>سطح فعلی</th><th>نوع عدم تطابق</th><th>شرح</th><th>پیشنهاد</th></tr>
+                        </thead>
+                        <tbody>
+                            @if (_metrics.MismatchAlerts.Count == 0)
+                            {
+                                <tr><td colspan="6" class="text-center text-success py-4">عدم تطابق سخت‌افزاری با واحدها شناسایی نشد.</td></tr>
+                            }
+                            @foreach (var m in _metrics.MismatchAlerts)
+                            {
+                                <tr>
+                                    <td class="fw-bold ltr-cell">@m.MachineName</td>
+                                    <td><div>@m.DepartmentName</div><div class="text-muted" style="font-size:11px">@(m.CurrentUser ?? "---")</div></td>
+                                    <td>@TierBadge(m.Tier)</td>
+                                    <td><span class="badge bg-label-warning">@m.IssueType</span></td>
+                                    <td>@m.Description</td>
+                                    <td class="text-primary">@m.SuggestedAction</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@if (_snapshotsFor is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseSnapshots"></div>
+    <div class="shenasname-modal" @onclick="CloseSnapshots">
+        <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-1">روند سلامت دیسک — <span class="ltr-cell">@_snapshotsFor.MachineName</span></h5>
+                        <div class="small text-muted ltr">@_snapshotsFor.Model</div>
+                    </div>
+                    <button type="button" class="btn-close" @onclick="CloseSnapshots"></button>
+                </div>
+                <div class="modal-body">
+                    @if (_snapshotsLoading)
+                    {
+                        <div class="text-center py-4"><div class="spinner-border text-info"></div></div>
+                    }
+                    else if (_snapshots.Count == 0)
+                    {
+                        <div class="text-center text-muted py-4">هنوز اسنپ‌شات عمیقی از Agent برای این سیستم دریافت نشده است. تاریخچه با ارسال DiagnosticsPayloadDto توسط Agent ثبت می‌شود.</div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle small mb-0">
+                                <thead class="table-light">
+                                    <tr><th>زمان ثبت</th><th>مدل</th><th class="text-center">S.M.A.R.T</th><th class="text-center">عمر باقی‌مانده</th><th class="text-center">فرسودگی</th><th class="text-center">دما</th><th class="text-center">C: آزاد</th><th class="text-center">خطا R/W</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var s in _snapshots)
+                                    {
+                                        <tr>
+                                            <td>@s.SnapshotDateUtc.ToPersianShortDateTime()</td>
+                                            <td class="ltr-cell">@s.Model @(s.IsBootDrive ? "(Boot)" : "")</td>
+                                            <td class="text-center"><span class="badge @Group2Ui.SmartBadge(s.SmartStatus) ltr">@s.SmartStatus</span></td>
+                                            <td class="text-center ltr">@s.EstimatedLifeRemainingPercent%</td>
+                                            <td class="text-center ltr">@(s.WearPercent.HasValue ? $"{s.WearPercent}%" : "---")</td>
+                                            <td class="text-center ltr">@(s.TemperatureCelsius.HasValue ? $"{s.TemperatureCelsius}°C" : "---")</td>
+                                            <td class="text-center ltr">@(s.DriveCFreeGb?.ToString("0.#") ?? "---") GB</td>
+                                            <td class="text-center ltr">@s.ReadErrorsTotal / @s.WriteErrorsTotal</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer"><button type="button" class="btn btn-label-secondary btn-sm" @onclick="CloseSnapshots">بستن</button></div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly (string Key, string Label)[] DiskFilters =
+    [
+        ("all", "همه دیسک‌ها"), ("critical", "بحرانی"), ("warning", "هشدار"),
+        ("healthy", "سالم"), ("ssd", "SSD / NVMe"), ("hdd", "HDD مکانیکی")
+    ];
+
+    private string _tab = "tiers";
+    private bool _loading = true, _busy, _canResolve, _jsInitialized, _chartsDirty;
+    private string? _message;
+    private bool _isError;
+
+    private HardwareFleetMetrics? _metrics;
+    private (int FailingDisks, int WornSsds, int HddBootBottlenecks, int RamBottlenecks, int OverheatingDisks) _kpis;
+    private IReadOnlyList<Computer> _tierComputers = [];
+    private HardwareTier _tierFilter = HardwareTier.All;
+
+    private IReadOnlyList<HardwareBottleneck> _bottlenecks = [];
+    private bool _includeResolved;
+    private string _bottleneckType = "";
+
+    private IReadOnlyList<DiskHealthRowDto> _disks = [];
+    private string _diskFilter = "all", _diskSearch = "";
+
+    private DiskHealthRowDto? _snapshotsFor;
+    private IReadOnlyList<DiskHealthSnapshot> _snapshots = [];
+    private bool _snapshotsLoading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canResolve = await CurrentUser.IsSuperAdminAsync() ||
+                      await CurrentUser.HasPermissionAsync(AppPermissions.ApproveHardwareAlerts) ||
+                      await CurrentUser.HasPermissionAsync(AppPermissions.ManageComputers);
+        await LoadAllAsync();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _loading = true;
+        _metrics = await HwService.GetFleetMetricsAsync();
+        _kpis = await HwService.GetDiskKpisAsync();
+        await FilterTierAsync(_tierFilter);
+        await LoadBottlenecksAsync();
+        await LoadDisksAsync();
+        _chartsDirty = true;
+        _loading = false;
+    }
+
+    private async Task FilterTierAsync(HardwareTier tier)
+    {
+        _tierFilter = tier;
+        _tierComputers = await HwService.ListByTierAsync(tier);
+    }
+
+    private async Task SwitchTab(string tab)
+    {
+        _tab = tab;
+        if (tab == "tiers") _chartsDirty = true;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SwitchDiskFilter(string filter)
+    {
+        _diskFilter = filter;
+        await SwitchTab("disks");
+        await LoadDisksAsync();
+    }
+
+    private async Task ToggleIncludeResolved(bool include)
+    {
+        _includeResolved = include;
+        await LoadBottlenecksAsync();
+    }
+
+    private async Task LoadBottlenecksAsync()
+    {
+        _bottlenecks = await HwService.ListBottlenecksAsync(_includeResolved, string.IsNullOrEmpty(_bottleneckType) ? null : _bottleneckType);
+    }
+
+    private async Task LoadDisksAsync()
+    {
+        _disks = await HwService.ListDiskHealthAsync(_diskFilter, _diskSearch);
+    }
+
+    private async Task OnDiskSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await LoadDisksAsync();
+    }
+
+    private async Task ResolveBottleneckAsync(int id, bool resolved) => await RunBusyAsync(async () =>
+    {
+        await HwService.ResolveBottleneckAsync(id, resolved);
+        Show(resolved ? "گلوگاه به‌عنوان رفع‌شده ثبت گردید. در صورت تداوم مشکل در گزارش بعدی، به‌طور خودکار باز می‌شود." : "گلوگاه بازگشایی شد.", false);
+        _kpis = await HwService.GetDiskKpisAsync();
+        await LoadBottlenecksAsync();
+    });
+
+    private async Task RefreshDiagnosticsAsync() => await RunBusyAsync(async () =>
+    {
+        var n = await HwService.RefreshDiagnosticsAsync();
+        Show($"تشخیص سخت‌افزاری {n} سیستم از روی آخرین داده‌های ثبت‌شده بازمحاسبه شد.", false);
+        await LoadAllAsync();
+    });
+
+    private async Task OpenSnapshotsAsync(DiskHealthRowDto d)
+    {
+        _snapshotsFor = d;
+        _snapshotsLoading = true;
+        _snapshots = [];
+        _snapshots = await HwService.GetDiskSnapshotsAsync(d.ComputerId);
+        _snapshotsLoading = false;
+    }
+
+    private void CloseSnapshots() => _snapshotsFor = null;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) _jsInitialized = true;
+        if (_chartsDirty && _tab == "tiers" && _metrics is not null)
+        {
+            _chartsDirty = false;
+            try
+            {
+                await JS.InvokeVoidAsync("shenasnameRenderHardwareCharts", new
+                {
+                    tiers = new[] { _metrics.HighEndCount, _metrics.StandardCount, _metrics.OutdatedCount }
+                });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JSDisconnectedException) { }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_jsInitialized) return;
+        try { await JS.InvokeVoidAsync("shenasnameDestroyGroup2Charts"); }
+        catch (Exception ex) when (ex is InvalidOperationException or JSDisconnectedException) { }
+    }
+
+    private async Task RunBusyAsync(Func<Task> action)
+    {
+        _busy = true;
+        try { await action(); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ForbiddenAccessException or KeyNotFoundException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+
+    private static RenderFragment TierBadge(HardwareTier tier) => tier switch
+    {
+        HardwareTier.HighEnd => @<span class="badge bg-label-success">مدرن و قدرتمند</span>,
+        HardwareTier.Outdated => @<span class="badge bg-label-danger">منسوخ / ضعیف</span>,
+        _ => @<span class="badge bg-label-primary">اداری استاندارد</span>
+    };
+}

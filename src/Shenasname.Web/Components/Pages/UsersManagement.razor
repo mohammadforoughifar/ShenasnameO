@@ -1,0 +1,293 @@
+@page "/users"
+@attribute [Authorize(Policy = AppPermissions.ManageUsers)]
+@inject IUserAdminService UserAdminService
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>مدیریت کاربران و سطوح دسترسی</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <h4 class="fw-bold mb-1"><span class="text-muted fw-light">مدیریت سطوح دسترسی /</span> مدیریت کاربران و سطوح دسترسی</h4>
+            <p class="text-muted small mb-0">کنترل دقیق منوها و عملیات بر اساس یک منبع واحد مجوزها (بدون مغایرت بین منو و صفحات)</p>
+        </div>
+        <div class="d-flex flex-wrap gap-3">
+            <div class="badge bg-label-primary px-3 py-2"><span class="text-muted small me-1">کل کاربران:</span> <strong>@_users.Count</strong></div>
+            <div class="badge bg-label-danger px-3 py-2"><span class="text-muted small me-1">مدیران ارشد:</span> <strong>@_users.Count(u => u.IsSuperAdmin)</strong></div>
+            <div class="badge bg-label-info px-3 py-2"><span class="text-muted small me-1">کارشناسان:</span> <strong>@_users.Count(u => !u.IsSuperAdmin)</strong></div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small shadow-xs" role="alert">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    <div class="row g-3">
+        <!-- Users list -->
+        <div class="col-12 col-xl-4">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header border-bottom py-3">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input type="text" class="form-control" placeholder="جستجوی نام یا کد پرسنلی..." @bind="_userSearch" @bind:event="oninput" />
+                    </div>
+                </div>
+                <div class="card-body p-2 perm-scroll">
+                    @if (_loading)
+                    {
+                        <div class="text-center py-5 text-muted small"><span class="spinner-border spinner-border-sm me-2"></span>در حال بارگذاری کاربران...</div>
+                    }
+                    else if (FilteredUsers.Count == 0)
+                    {
+                        <div class="text-center py-5 text-muted small">کاربری با این مشخصات یافت نشد.</div>
+                    }
+                    else
+                    {
+                        @foreach (var u in FilteredUsers)
+                        {
+                            <div class="p-3 rounded-3 mb-2 cursor-pointer border @(_selected?.Id == u.Id ? "border-primary bg-label-primary" : "border-transparent hover-card")"
+                                 @onclick="() => SelectUser(u)">
+                                <div class="d-flex align-items-center gap-3">
+                                    <div class="avatar avatar-md @(u.IsSuperAdmin ? "bg-label-danger" : "bg-label-primary") rounded-circle p-2">
+                                        <span class="fw-bold">@(u.DisplayName.Length > 0 ? u.DisplayName[..1] : "؟")</span>
+                                    </div>
+                                    <div class="flex-grow-1 overflow-hidden">
+                                        <div class="d-flex justify-content-between align-items-center gap-1">
+                                            <strong class="text-dark text-truncate">@u.DisplayName</strong>
+                                            @if (u.IsSuperAdmin)
+                                            {
+                                                <span class="badge bg-label-danger" style="font-size: 0.68rem;">مدیر ارشد</span>
+                                            }
+                                            else if (!u.IsActive)
+                                            {
+                                                <span class="badge bg-label-secondary" style="font-size: 0.68rem;">غیرفعال</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="badge bg-label-success" style="font-size: 0.68rem;">@u.Permissions.Count مجوز</span>
+                                            }
+                                        </div>
+                                        <div class="d-flex justify-content-between align-items-center mt-1">
+                                            <small class="text-muted ltr">@u.Username</small>
+                                            <small class="text-muted" style="font-size: 0.68rem;">@(u.Department ?? "فاوا") | @u.Source</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Permission matrix -->
+        <div class="col-12 col-xl-8">
+            @if (_selected is null)
+            {
+                <div class="card border-0 shadow-sm h-100 d-flex align-items-center justify-content-center text-center p-5" style="min-height: 400px;">
+                    <div>
+                        <i class="ti ti-user-cog fs-1 text-muted d-block mb-3 opacity-50"></i>
+                        <h6 class="fw-bold text-dark">یک کاربر را برای مدیریت دسترسی‌ها انتخاب کنید</h6>
+                        <p class="text-muted small mb-0">کاربران دامین پس از اولین ورود موفق به‌طور خودکار در این لیست ظاهر می‌شوند.</p>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                            <h5 class="fw-bold mb-1">تنظیم دسترسی‌ها: <span class="text-primary">@_selected.DisplayName</span></h5>
+                            <small class="text-muted">
+                                وضعیت فعلی: @(_editSuperAdmin ? "دسترسی کامل مدیر ارشد (SuperAdmin)" : $"تعداد مجوزهای انتخاب‌شده: {_editPermissions.Count} از {AppPermissions.All.Count} مجوز")
+                            </small>
+                        </div>
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="chkActive" @bind="_editActive" />
+                                <label class="form-check-label small fw-bold" for="chkActive">حساب فعال</label>
+                            </div>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="chkSuper" @bind="_editSuperAdmin" />
+                                <label class="form-check-label small fw-bold text-danger" for="chkSuper">مدیر ارشد</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+                        @if (_isEditingSelf)
+                        {
+                            <div class="alert alert-info py-2 small rounded-3">
+                                <i class="ti ti-info-circle me-1"></i>شما در حال ویرایش <strong>حساب کاربری خودتان</strong> هستید؛ پس از ذخیره تغییرات، نشست فعلی شما به دلایل امنیتی باطل و به صفحه ورود هدایت می‌شود.
+                            </div>
+                        }
+
+                        @if (_editSuperAdmin)
+                        {
+                            <div class="alert alert-danger border-0 rounded-3">
+                                <h6 class="fw-bold text-danger mb-1"><i class="ti ti-crown me-1"></i>دسترسی نامحدود مدیر ارشد برای «@_selected.DisplayName» فعال است</h6>
+                                <p class="text-muted small mb-0">تمامی منوهای سایدبار و عملیات مدیریتی برای این کاربر باز هستند. برای اعمال نهایی روی دکمه <strong>«ذخیره تغییرات دسترسی»</strong> کلیک کنید.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <div class="input-group input-group-sm" style="max-width: 320px;">
+                                    <span class="input-group-text"><i class="ti ti-filter"></i></span>
+                                    <input type="text" class="form-control" placeholder="فیلتر سریع عنوان مجوز یا منو..." @bind="_permFilter" @bind:event="oninput" />
+                                </div>
+                                <div class="d-flex align-items-center gap-2 small">
+                                    <span class="badge bg-label-primary">منو = نمایش در سایدبار</span>
+                                    <span class="badge bg-label-warning">عملیات = ویرایش/حذف</span>
+                                </div>
+                            </div>
+
+                            <div class="perm-scroll pe-1">
+                                @foreach (var group in AppPermissions.ByCategory())
+                                {
+                                    var items = group.Where(MatchesPermFilter).ToList();
+                                    if (items.Count == 0) continue;
+                                    var selectedInGroup = items.Count(p => _editPermissions.Contains(p.Key));
+                                    <div class="mb-4">
+                                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-2">
+                                            <h6 class="fw-bold text-dark mb-0">@group.Key <span class="badge bg-label-secondary ms-1">@selectedInGroup از @items.Count مجوز فعال</span></h6>
+                                            <div class="d-flex gap-1">
+                                                <button type="button" class="btn btn-xs btn-label-primary" @onclick="() => SetGroup(items, true)">انتخاب دسته</button>
+                                                <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => SetGroup(items, false)">لغو دسته</button>
+                                            </div>
+                                        </div>
+                                        <div class="row g-2">
+                                            @foreach (var perm in items)
+                                            {
+                                                var isChecked = _editPermissions.Contains(perm.Key);
+                                                <div class="col-12 col-lg-6">
+                                                    <label class="perm-item cursor-pointer">
+                                                        <div class="pe-2">
+                                                            <div class="small fw-semibold text-dark">@perm.Title</div>
+                                                            <span class="badge @(perm.IsMenuLevel ? "bg-label-primary" : "bg-label-warning") mt-1" style="font-size: 0.64rem;">@(perm.IsMenuLevel ? "منو" : "عملیات")</span>
+                                                        </div>
+                                                        <div class="form-check form-switch mb-0 flex-shrink-0">
+                                                            <input class="form-check-input" type="checkbox" checked="@isChecked" @onchange="e => TogglePermission(perm.Key, e.Value is true)" />
+                                                        </div>
+                                                    </label>
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="card-footer border-top py-3 d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light rounded-bottom">
+                        <div class="small text-muted">
+                            کاربر در حال ویرایش: <strong>@_selected.DisplayName</strong> (<span class="ltr">@_selected.Username</span>)
+                        </div>
+                        <button type="button" class="btn btn-primary px-4 fw-bold shadow-xs" disabled="@_saving" @onclick="SaveAsync">
+                            @if (_saving)
+                            {
+                                <span class="spinner-border spinner-border-sm me-1"></span><span>در حال ذخیره...</span>
+                            }
+                            else
+                            {
+                                <i class="ti ti-device-floppy me-1"></i><span>ذخیره تغییرات دسترسی</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<AppUser> _users = [];
+    private AppUser? _selected;
+    private bool _loading = true;
+    private bool _saving;
+    private string? _userSearch;
+    private string? _permFilter;
+    private string? _message;
+    private bool _isError;
+
+    private bool _editSuperAdmin;
+    private bool _editActive = true;
+    private readonly HashSet<string> _editPermissions = new(StringComparer.Ordinal);
+    private int _currentUserId;
+    private bool _isEditingSelf => _selected is not null && _selected.Id == _currentUserId;
+
+    private List<AppUser> FilteredUsers => _users
+        .Where(u => string.IsNullOrWhiteSpace(_userSearch) ||
+                    u.DisplayName.Contains(_userSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    u.Username.Contains(_userSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var principal = await CurrentUser.GetUserAsync();
+        int.TryParse(principal.FindFirst(AppClaimTypes.UserId)?.Value, out _currentUserId);
+        await LoadUsersAsync();
+    }
+
+    private async Task LoadUsersAsync(int? selectId = null)
+    {
+        _loading = true;
+        _users = await UserAdminService.ListUsersAsync();
+        _loading = false;
+        var target = selectId.HasValue ? _users.FirstOrDefault(u => u.Id == selectId.Value) : _users.FirstOrDefault();
+        if (target is not null) SelectUser(target);
+    }
+
+    private void SelectUser(AppUser u)
+    {
+        _selected = u;
+        _editSuperAdmin = u.IsSuperAdmin;
+        _editActive = u.IsActive;
+        _editPermissions.Clear();
+        foreach (var p in u.Permissions.Where(p => AppPermissions.IsValid(p.PermissionKey)))
+            _editPermissions.Add(p.PermissionKey);
+        _message = null;
+    }
+
+    private bool MatchesPermFilter(AppPermissions.PermissionDefinition p) =>
+        string.IsNullOrWhiteSpace(_permFilter) ||
+        p.Title.Contains(_permFilter.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        p.Key.Contains(_permFilter.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private void TogglePermission(string key, bool on)
+    {
+        if (on) _editPermissions.Add(key);
+        else _editPermissions.Remove(key);
+    }
+
+    private void SetGroup(IEnumerable<AppPermissions.PermissionDefinition> items, bool on)
+    {
+        foreach (var p in items) TogglePermission(p.Key, on);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_selected is null) return;
+        _saving = true;
+        _message = null;
+        try
+        {
+            await UserAdminService.UpdateAccessAsync(_selected.Id, _editSuperAdmin, _editActive, _editPermissions);
+            _message = _isEditingSelf
+                ? "دسترسی‌ها ذخیره شد. برای اعمال سطوح جدید، نشست شما در درخواست بعدی تازه‌سازی می‌شود."
+                : $"سطوح دسترسی «{_selected.DisplayName}» با موفقیت ذخیره و بلافاصله اعمال شد.";
+            _isError = false;
+            await LoadUsersAsync(_selected.Id);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+        {
+            _message = ex.Message;
+            _isError = true;
+        }
+        finally { _saving = false; }
+    }
+}

@@ -1,0 +1,38 @@
+## .NET / Visual Studio
+bin/
+obj/
+out/
+publish/
+PublishProfiles/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+TestResults/
+coverage/
+artifacts/
+
+## Runtime data & local secrets (never commit!)
+**/App_Data/
+**/logs/
+**/secrets/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.key
+appsettings.*.Local.json
+appsettings.Production.json
+secrets.json
+.env
+.env.*
+
+## OS / tooling
+.DS_Store
+Thumbs.db
+*.pdb
+*.rar
+*.zip

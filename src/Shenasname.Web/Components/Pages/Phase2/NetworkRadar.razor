@@ -1,0 +1,633 @@
+@page "/network-radar"
+@attribute [Authorize(Policy = AppPermissions.ViewNetworkRadar)]
+@inject INetworkRadarService RadarService
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>رادار هوشمند شبکه</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h5 class="fw-bold mb-1 text-dark"><i class="ti ti-radar-2 text-primary me-2"></i>رادار هوشمند شبکه، کشف دستگاه‌های ناشناس و پایش آنلاین/آفلاین</h5>
+            <p class="text-muted small mb-0">تطبیق بلادرنگ MAC کشف‌شده با شناسنامه سیستم‌ها، سوئیچ‌ها، آنتن‌ها، دوربین‌ها، تلفن‌ها و لیست مجاز سازمان</p>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-label-secondary btn-sm" @onclick="LoadAsync" disabled="@_busy"><i class="ti ti-refresh me-1"></i>بروزرسانی</button>
+            @if (_canManage)
+            {
+                <button type="button" class="btn btn-primary btn-sm" @onclick="RunScanAsync" disabled="@_busy">
+                    @if (_busy) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                    else { <i class="ti ti-radar me-1"></i> }
+                    اسکن شبکه و همگام‌سازی
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small d-flex align-items-center">
+            <i class="ti @(_isError ? "ti-alert-triangle" : "ti-circle-check") me-2 fs-5"></i>
+            <span>@_message</span>
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    @if (_loading)
+    {
+        <div class="text-center py-5"><span class="spinner-border text-primary"></span></div>
+    }
+    else if (_summary is not null)
+    {
+        <div class="row g-3 mb-4">
+            @foreach (var kpi in Kpis)
+            {
+                <div class="col-6 col-md-4 col-xl-2">
+                    <div class="card border-0 shadow-sm h-100 kpi-clickable" style="cursor:pointer" @onclick="() => _tab = kpi.Tab">
+                        <div class="card-body py-3 px-3">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <div class="text-muted small">@kpi.Title</div>
+                                    <h4 class="fw-bold mb-0 mt-1 text-@kpi.Color">@kpi.Value</h4>
+                                </div>
+                                <div class="avatar flex-shrink-0"><span class="avatar-initial rounded bg-label-@kpi.Color"><i class="ti @kpi.Icon"></i></span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header border-bottom pb-0">
+                <ul class="nav nav-tabs card-header-tabs flex-wrap border-bottom-0">
+                    <li class="nav-item"><button type="button" class="nav-link @(_tab == "rogue" ? "active fw-bold text-danger" : "")" @onclick='() => _tab = "rogue"'><i class="ti ti-shield-exclamation me-1"></i>ناشناس و غیرمجاز <span class="badge bg-danger rounded-pill ms-1">@_summary.RogueCount</span></button></li>
+                    <li class="nav-item"><button type="button" class="nav-link @(_tab == "sync" ? "active fw-bold text-warning" : "")" @onclick='() => _tab = "sync"'><i class="ti ti-arrows-diff me-1"></i>مغایرت IP <span class="badge bg-warning rounded-pill ms-1">@_summary.IpMismatchCount</span></button></li>
+                    <li class="nav-item"><button type="button" class="nav-link @(_tab == "all" ? "active fw-bold" : "")" @onclick='() => _tab = "all"'><i class="ti ti-list me-1"></i>همه کشف‌شده‌ها (@_devices.Count)</button></li>
+                    <li class="nav-item"><button type="button" class="nav-link @(_tab == "randomized" ? "active fw-bold text-dark" : "")" @onclick='() => _tab = "randomized"'><i class="ti ti-device-mobile-question me-1"></i>MAC تصادفی (@_summary.RandomizedMacCount)</button></li>
+                    <li class="nav-item"><button type="button" class="nav-link @(_tab == "authorized" ? "active fw-bold text-success" : "")" @onclick='() => _tab = "authorized"'><i class="ti ti-shield-check me-1"></i>لیست سفید یکپارچه (@_whitelist.Count)</button></li>
+                    <li class="nav-item"><button type="button" class="nav-link @(_tab == "logs" ? "active fw-bold" : "")" @onclick='() => _tab = "logs"'><i class="ti ti-history me-1"></i>رویدادهای حضور (@_logs.Count)</button></li>
+                </ul>
+            </div>
+            <div class="card-body">
+                @if (_tab != "logs")
+                {
+                    <div class="row g-2 mb-3">
+                        <div class="col-12 col-md-5">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text"><i class="ti ti-search"></i></span>
+                                <input class="form-control" placeholder="جستجوی MAC، IP، نام سیستم، سازنده یا مالک..." @bind="_search" @bind:event="oninput" />
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <select class="form-select form-select-sm" @bind="_onlineFilter">
+                                <option value="all">همه وضعیت‌ها</option>
+                                <option value="online">فقط آنلاین</option>
+                                <option value="offline">فقط آفلاین</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-4 text-end small text-muted align-self-center">
+                            <i class="ti ti-database me-1"></i>لیست سفید یکپارچه: <strong>@_summary.WhitelistCount</strong> MAC شناخته‌شده
+                        </div>
+                    </div>
+                }
+
+                @if (_tab == "logs")
+                {
+                    @RenderLogs(_logs)
+                }
+                else if (_tab == "authorized")
+                {
+                    @RenderWhitelist()
+                }
+                else
+                {
+                    var list = FilteredDevices.ToList();
+                    if (list.Count == 0)
+                    {
+                        <div class="text-center py-5 text-muted">
+                            <i class="ti ti-shield-check fs-1 text-success d-block mb-2"></i>
+                            موردی مطابق فیلتر این تب یافت نشد.
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle small mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>وضعیت</th>
+                                        <th>دستگاه / شناسه</th>
+                                        <th class="ltr-cell">MAC / IP</th>
+                                        <th>تشخیص هوشمند</th>
+                                        <th>محل اتصال</th>
+                                        <th>مجوز</th>
+                                        <th>آخرین بازدید</th>
+                                        <th class="text-center" style="min-width: 190px;">عملیات</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var d in list)
+                                    {
+                                        <tr class="@(!d.IsOnline ? "opacity-75" : "")">
+                                            <td>
+                                                <span class="online-dot @(d.IsOnline ? "bg-success" : "bg-secondary") me-1"></span>
+                                                <span class="@(d.IsOnline ? "text-success" : "text-muted")">@(d.IsOnline ? "آنلاین" : "آفلاین")</span>
+                                                @if (d.IsCritical) { <span class="badge bg-label-danger d-block mt-1" style="font-size:.65rem">بحرانی</span> }
+                                            </td>
+                                            <td>
+                                                <div class="fw-bold text-dark">@(d.MatchedAssetName ?? d.Hostname ?? "بدون نام")</div>
+                                                @if (!string.IsNullOrEmpty(d.MatchedAssetName) && !string.IsNullOrEmpty(d.Hostname))
+                                                {
+                                                    <small class="text-muted ltr">@d.Hostname</small>
+                                                }
+                                                @if (!string.IsNullOrEmpty(d.OwnerFullName))
+                                                {
+                                                    <div class="text-muted" style="font-size:.72rem"><i class="ti ti-user me-1"></i>@d.OwnerFullName</div>
+                                                }
+                                            </td>
+                                            <td class="ltr-cell">
+                                                <div class="fw-semibold font-monospace">@d.MacAddress</div>
+                                                <div class="text-primary font-monospace">@(d.CurrentIpAddress ?? "—")</div>
+                                                @if (d.AuthorizationStatus == "IpMismatch")
+                                                {
+                                                    <small class="text-warning">انتظار: @d.ExpectedIp</small>
+                                                }
+                                            </td>
+                                            <td>
+                                                <div><i class="ti @NetworkUi.DeviceIcon(d.DeviceType) me-1 text-primary"></i>@NetworkUi.DeviceTypeFa(d.DeviceType)</div>
+                                                <small class="text-muted">@d.Vendor</small>
+                                                @if (!string.IsNullOrEmpty(d.ModelHint))
+                                                {
+                                                    <div class="text-muted text-truncate" style="max-width:180px;font-size:.7rem" title="@d.ModelHint">@d.ModelHint</div>
+                                                }
+                                                @if (d.IsRandomizedMac) { <span class="badge bg-label-warning mt-1" style="font-size:.65rem">Locally-Administered MAC</span> }
+                                            </td>
+                                            <td>
+                                                @if (!string.IsNullOrEmpty(d.ConnectedSwitchName))
+                                                {
+                                                    <div class="text-nowrap">@d.ConnectedSwitchName</div>
+                                                }
+                                                @if (!string.IsNullOrEmpty(d.ConnectedSwitchPort))
+                                                {
+                                                    <small class="text-muted ltr">Port: @d.ConnectedSwitchPort</small>
+                                                }
+                                                @if (!string.IsNullOrEmpty(d.ConnectedAccessPoint))
+                                                {
+                                                    <div class="text-nowrap"><i class="ti ti-wifi me-1"></i>@d.ConnectedAccessPoint @(d.SignalStrengthDbm.HasValue ? $"({d.SignalStrengthDbm} dBm)" : "")</div>
+                                                }
+                                                @if (string.IsNullOrEmpty(d.ConnectedSwitchName) && string.IsNullOrEmpty(d.ConnectedAccessPoint))
+                                                {
+                                                    <span class="text-muted">@(d.DepartmentName ?? "—")</span>
+                                                }
+                                            </td>
+                                            <td>
+                                                <span class="badge @NetworkUi.RadarStatusBadge(d.AuthorizationStatus)">@NetworkUi.RadarStatusFa(d.AuthorizationStatus)</span>
+                                                @if (!string.IsNullOrEmpty(d.WhitelistSource))
+                                                {
+                                                    <div class="text-muted mt-1" style="font-size:.68rem">منبع: @d.WhitelistSource</div>
+                                                }
+                                                @if (d.AlertAcknowledged && d.AuthorizationStatus == "Unknown")
+                                                {
+                                                    <div class="text-muted" style="font-size:.68rem">بررسی‌شده (@d.AlertAcknowledgedBy)</div>
+                                                }
+                                            </td>
+                                            <td class="text-nowrap">
+                                                <div>@d.LastSeenAtUtc.ToPersianShortDateTime()</div>
+                                                <small class="text-muted">@d.LastSeenAtUtc.ToRelativePersian()</small>
+                                            </td>
+                                            <td class="text-center">
+                                                <div class="d-flex flex-wrap justify-content-center gap-1">
+                                                    <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => OpenDetails(d)" title="جزئیات و سوابق"><i class="ti ti-eye"></i></button>
+                                                    @if (_canManage)
+                                                    {
+                                                        @if (d.AuthorizationStatus is "Unknown" or "Blocked")
+                                                        {
+                                                            <button type="button" class="btn btn-xs btn-success" @onclick="() => OpenAuthorize(d, false)"><i class="ti ti-check me-1"></i>تایید</button>
+                                                            <button type="button" class="btn btn-xs btn-label-info" @onclick="() => OpenAuthorize(d, true)" title="تایید مهمان موقت"><i class="ti ti-clock me-1"></i>مهمان</button>
+                                                        }
+                                                        @if (d.AuthorizationStatus != "Blocked")
+                                                        {
+                                                            <button type="button" class="btn btn-xs btn-outline-danger" @onclick="() => ToggleBlockAsync(d, true)" title="بلاک کردن"><i class="ti ti-ban"></i></button>
+                                                        }
+                                                        else
+                                                        {
+                                                            <button type="button" class="btn btn-xs btn-outline-secondary" @onclick="() => ToggleBlockAsync(d, false)" title="رفع بلاک"><i class="ti ti-lock-open"></i></button>
+                                                        }
+                                                        @if (!d.AlertAcknowledged && d.AuthorizationStatus == "Unknown")
+                                                        {
+                                                            <button type="button" class="btn btn-xs btn-label-warning" @onclick="() => AcknowledgeAsync(d)" title="علامت‌گذاری به عنوان بررسی‌شده"><i class="ti ti-checks"></i></button>
+                                                        }
+                                                    }
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@* ==================== Authorize / Guest Modal ==================== *@
+@if (_authTarget is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseModals"></div>
+    <div class="shenasname-modal" @onclick="CloseModals">
+        <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold"><i class="ti ti-shield-check text-success me-2"></i>تایید دستگاه در لیست مجاز شبکه</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModals"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-primary py-2 small d-flex justify-content-between flex-wrap gap-2">
+                        <span><strong>MAC:</strong> <code class="ltr">@_authForm.MacAddress</code></span>
+                        <span><strong>IP فعلی:</strong> <code class="ltr">@(_authTarget.CurrentIpAddress ?? "—")</code></span>
+                        <span><strong>سازنده:</strong> @_authTarget.Vendor</span>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label">نام / عنوان دستگاه <span class="text-danger">*</span></label>
+                            <input class="form-control" @bind="_authForm.DeviceName" maxlength="200" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">دسته‌بندی</label>
+                            <select class="form-select" @bind="_authForm.DeviceCategory">
+                                @foreach (var cat in new[] { "Mobile", "Tablet", "Laptop", "IoT", "VoIP", "Camera", "Network", "Printer", "Server", "Other" })
+                                {
+                                    <option value="@cat">@NetworkUi.DeviceTypeFa(cat)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">IP مورد انتظار (جهت پایش مغایرت — اختیاری)</label>
+                            <input class="form-control ltr" placeholder="170.10.0.180" @bind="_authForm.ExpectedIp" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">واحد سازمانی</label>
+                            <input class="form-control" @bind="_authForm.DepartmentName" maxlength="150" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">کد پرسنلی مالک</label>
+                            <input class="form-control ltr" @bind="_authForm.OwnerPersonnelCode" maxlength="50" />
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label">نام و نام خانوادگی مالک</label>
+                            <input class="form-control" @bind="_authForm.OwnerFullName" maxlength="150" />
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" id="guestSw" @bind="_authForm.IsTemporaryGuest" />
+                                <label class="form-check-label" for="guestSw">دسترسی مهمان موقت (منقضی‌شونده — حداکثر ۳۰ روز)</label>
+                            </div>
+                            @if (_authForm.IsTemporaryGuest)
+                            {
+                                <div class="row g-2 align-items-center">
+                                    <div class="col-auto"><label class="col-form-label col-form-label-sm">اعتبار تا (به وقت ایران):</label></div>
+                                    <div class="col-md-5"><input type="datetime-local" class="form-control form-control-sm ltr" @bind="_guestExpiryLocal" /></div>
+                                </div>
+                            }
+                        </div>
+                        <div class="col-md-6">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="critSw" @bind="_authForm.IsCritical" />
+                                <label class="form-check-label" for="critSw">دستگاه بحرانی (هشدار ویژه هنگام آفلاین شدن)</label>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="updPcSw" @bind="_updateComputerMac" />
+                                <label class="form-check-label" for="updPcSw">ذخیره این MAC در شناسنامه سیستم با IP فعلی</label>
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">یادداشت</label>
+                            <textarea class="form-control" rows="2" maxlength="500" @bind="_authForm.Notes"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseModals">انصراف</button>
+                    <button type="button" class="btn btn-success" @onclick="SaveAuthorizationAsync" disabled="@_busy">
+                        <i class="ti ti-device-floppy me-1"></i>ثبت در لیست مجاز
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ==================== Device Details Modal ==================== *@
+@if (_detailsTarget is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseModals"></div>
+    <div class="shenasname-modal" @onclick="CloseModals">
+        <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold"><i class="ti @NetworkUi.DeviceIcon(_detailsTarget.DeviceType) text-primary me-2"></i>پرونده کشف دستگاه</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModals"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3 small">
+                        <div class="col-md-6"><div class="border rounded p-2 h-100"><span class="text-muted d-block">نام تطبیق‌یافته / Hostname</span><strong>@(_detailsTarget.MatchedAssetName ?? _detailsTarget.Hostname ?? "—")</strong></div></div>
+                        <div class="col-md-6"><div class="border rounded p-2 h-100"><span class="text-muted d-block">وضعیت مجوز</span><span class="badge @NetworkUi.RadarStatusBadge(_detailsTarget.AuthorizationStatus)">@NetworkUi.RadarStatusFa(_detailsTarget.AuthorizationStatus)</span></div></div>
+                        <div class="col-md-4"><span class="text-muted d-block">MAC</span><code class="ltr">@_detailsTarget.MacAddress</code></div>
+                        <div class="col-md-4"><span class="text-muted d-block">IP فعلی</span><code class="ltr">@(_detailsTarget.CurrentIpAddress ?? "—")</code></div>
+                        <div class="col-md-4"><span class="text-muted d-block">IP قبلی</span><code class="ltr">@(_detailsTarget.PreviousIpAddress ?? "—")</code></div>
+                        <div class="col-md-6"><span class="text-muted d-block">سازنده OUI</span><span>@_detailsTarget.Vendor</span></div>
+                        <div class="col-md-6"><span class="text-muted d-block">مدل / سرنخ</span><span>@(_detailsTarget.ModelHint ?? "—")</span></div>
+                        <div class="col-md-6"><span class="text-muted d-block">پورت‌های باز مشاهده‌شده</span><code class="ltr">@(_detailsTarget.OpenPortsSummary ?? "—")</code></div>
+                        <div class="col-md-6"><span class="text-muted d-block">منبع کشف</span><span>@(_detailsTarget.DiscoverySource ?? "—")</span></div>
+                        <div class="col-md-4"><span class="text-muted d-block">اولین مشاهده</span><span>@_detailsTarget.FirstSeenAtUtc.ToPersianShortDateTime()</span></div>
+                        <div class="col-md-4"><span class="text-muted d-block">آخرین تغییر وضعیت</span><span>@_detailsTarget.LastStateChangeAtUtc.ToPersianShortDateTime()</span></div>
+                        <div class="col-md-4"><span class="text-muted d-block">مالک</span><span>@(_detailsTarget.OwnerFullName ?? "—")</span></div>
+                    </div>
+                    <h6 class="fw-bold mt-4 mb-2 small">سوابق حضور این MAC</h6>
+                    @RenderLogs(_deviceLogs)
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseModals">بستن</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _busy;
+    private bool _canManage;
+    private string? _message;
+    private bool _isError;
+    private string _tab = "rogue";
+    private string _search = "";
+    private string _onlineFilter = "all";
+
+    private RadarSummaryDto? _summary;
+    private IReadOnlyList<NetworkDiscoveredDevice> _devices = [];
+    private IReadOnlyList<WhitelistEntry> _whitelist = [];
+    private IReadOnlyList<DevicePresenceLog> _logs = [];
+    private IReadOnlyList<DevicePresenceLog> _deviceLogs = [];
+
+    private NetworkDiscoveredDevice? _authTarget;
+    private AuthorizedNetworkDevice _authForm = new();
+    private DateTime _guestExpiryLocal = DateTime.Now.AddHours(4);
+    private bool _updateComputerMac;
+    private NetworkDiscoveredDevice? _detailsTarget;
+
+    private IEnumerable<NetworkDiscoveredDevice> FilteredDevices
+    {
+        get
+        {
+            var q = _devices.AsEnumerable();
+            q = _tab switch
+            {
+                "rogue" => q.Where(d => d.AuthorizationStatus is "Unknown" or "Blocked"),
+                "sync" => q.Where(d => d.AuthorizationStatus == "IpMismatch"),
+                "randomized" => q.Where(d => d.IsRandomizedMac),
+                _ => q
+            };
+            if (_onlineFilter == "online") q = q.Where(d => d.IsOnline);
+            else if (_onlineFilter == "offline") q = q.Where(d => !d.IsOnline);
+            if (!string.IsNullOrWhiteSpace(_search))
+            {
+                var s = _search.Trim();
+                q = q.Where(d =>
+                    (d.MacAddress?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (d.CurrentIpAddress?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (d.Hostname?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (d.MatchedAssetName?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (d.Vendor?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (d.OwnerFullName?.Contains(s, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+            return q;
+        }
+    }
+
+    private IEnumerable<(string Title, int Value, string Color, string Icon, string Tab)> Kpis => _summary is null ? [] :
+    [
+        ("کل کشف‌شده", _summary.TotalDiscovered, "primary", "ti-radar-2", "all"),
+        ("آنلاین فعال", _summary.OnlineCount, "success", "ti-plug-connected", "all"),
+        ("ناشناس (Rogue)", _summary.RogueCount, "danger", "ti-shield-exclamation", "rogue"),
+        ("MAC تصادفی", _summary.RandomizedMacCount, "warning", "ti-device-mobile-question", "randomized"),
+        ("مغایرت IP", _summary.IpMismatchCount, "info", "ti-arrows-diff", "sync"),
+        ("بحرانی آفلاین", _summary.CriticalOfflineCount, "dark", "ti-alert-octagon", "all")
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canManage = await CurrentUser.HasPermissionAsync(AppPermissions.ManageNetworkRadar);
+        if (_summary is not null && _summary.RogueCount == 0) _tab = "all";
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _summary = await RadarService.GetSummaryAsync();
+            _devices = await RadarService.ListDevicesAsync();
+            _whitelist = await RadarService.GetMasterWhitelistAsync();
+            _logs = await RadarService.GetPresenceLogsAsync(null, 150);
+            if (_tab == "rogue" && _summary.RogueCount == 0 && _devices.Count > 0) _tab = "all";
+        }
+        finally { _loading = false; }
+    }
+
+    private async Task RunScanAsync()
+    {
+        _busy = true; _message = null;
+        try
+        {
+            var report = await RadarService.ScanAsync();
+            Show(report.Message, false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void OpenAuthorize(NetworkDiscoveredDevice d, bool guest)
+    {
+        _authTarget = d;
+        _updateComputerMac = d.DeviceType == "Windows" && d.CurrentIpAddress is not null;
+        _guestExpiryLocal = DateTime.Now.AddHours(4);
+        var cat = d.DeviceType switch
+        {
+            "Mobile-iOS" or "Mobile-Android" or "Mobile-RandomMAC" => "Mobile",
+            "Laptop" => "Laptop",
+            "Windows" or "Server" => "Server",
+            "Camera" => "Camera",
+            "VoIP" => "VoIP",
+            "Printer" => "Printer",
+            "Network" => "Network",
+            _ => "Other"
+        };
+        _authForm = new AuthorizedNetworkDevice
+        {
+            MacAddress = d.MacAddress,
+            DeviceName = d.MatchedAssetName ?? d.Hostname ?? d.ModelHint ?? d.MacAddress,
+            DeviceCategory = cat,
+            ExpectedIp = d.CurrentIpAddress,
+            Vendor = d.Vendor,
+            ModelHint = d.ModelHint,
+            OwnerPersonnelCode = d.OwnerPersonnelCode,
+            OwnerFullName = d.OwnerFullName,
+            DepartmentName = d.DepartmentName,
+            IsTemporaryGuest = guest
+        };
+    }
+
+    private async Task SaveAuthorizationAsync()
+    {
+        if (_authTarget is null) return;
+        _busy = true;
+        try
+        {
+            if (_authForm.IsTemporaryGuest)
+            {
+                // datetime-local is entered in Iran local time (UTC+03:30, no DST since 2022)
+                _authForm.ExpiresAtUtc = DateTime.SpecifyKind(_guestExpiryLocal, DateTimeKind.Unspecified).AddHours(-3.5);
+                _authForm.ExpiresAtUtc = DateTime.SpecifyKind(_authForm.ExpiresAtUtc.Value, DateTimeKind.Utc);
+            }
+            await RadarService.AuthorizeDeviceAsync(_authForm, _updateComputerMac);
+            CloseModals();
+            Show("دستگاه با موفقیت در لیست مجاز ثبت شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private async Task ToggleBlockAsync(NetworkDiscoveredDevice d, bool block)
+    {
+        try
+        {
+            await RadarService.SetBlockedAsync(d.MacAddress, block, block ? "بلاک شده از رادار شبکه" : null);
+            Show(block ? $"دستگاه {d.MacAddress} در لیست سیاه قرار گرفت." : "بلاک دستگاه برداشته شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+    }
+
+    private async Task AcknowledgeAsync(NetworkDiscoveredDevice d)
+    {
+        await RadarService.AcknowledgeAlertAsync(d.Id);
+        await LoadAsync();
+    }
+
+    private async Task OpenDetails(NetworkDiscoveredDevice d)
+    {
+        _detailsTarget = d;
+        _deviceLogs = await RadarService.GetPresenceLogsAsync(d.MacAddress, 50);
+    }
+
+    private void CloseModals() { _authTarget = null; _detailsTarget = null; }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+
+    private RenderFragment RenderWhitelist() => __builder =>
+    {
+        var items = _whitelist.Where(w => string.IsNullOrWhiteSpace(_search) ||
+            w.NormalizedMac.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            w.AssetName.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            (w.ExpectedIp?.Contains(_search.Trim()) ?? false) ||
+            (w.OwnerFullName?.Contains(_search.Trim()) ?? false)).ToList();
+        <div class="table-responsive">
+            <table class="table table-hover align-middle small mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>عنوان دارایی</th>
+                        <th class="ltr-cell">MAC</th>
+                        <th class="ltr-cell">IP مورد انتظار</th>
+                        <th>منبع لیست سفید</th>
+                        <th>مالک / واحد</th>
+                        <th>وضعیت</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var w in items)
+                    {
+                        <tr>
+                            <td>
+                                @if (!string.IsNullOrEmpty(w.NavigationUrl))
+                                {
+                                    <a href="@w.NavigationUrl" class="fw-bold text-decoration-none">@w.AssetName</a>
+                                }
+                                else { <span class="fw-bold">@w.AssetName</span> }
+                                <div class="text-muted" style="font-size:.72rem">@NetworkUi.DeviceTypeFa(w.DeviceType)</div>
+                            </td>
+                            <td class="ltr-cell font-monospace">@w.NormalizedMac</td>
+                            <td class="ltr-cell font-monospace">@(w.ExpectedIp ?? "—")</td>
+                            <td><span class="badge bg-label-primary">@w.SourceTable</span></td>
+                            <td>@(w.OwnerFullName ?? "—")<div class="text-muted" style="font-size:.72rem">@w.DepartmentName</div></td>
+                            <td>
+                                @if (w.IsBlocked) { <span class="badge bg-label-dark">بلاک‌شده</span> }
+                                else if (w.IsTemporaryGuest)
+                                {
+                                    var expired = !w.ExpiresAtUtc.HasValue || w.ExpiresAtUtc <= DateTime.UtcNow;
+                                    <span class="badge @(expired ? "bg-label-danger" : "bg-label-info")">@(expired ? "مهمان منقضی‌شده" : $"مهمان تا {w.ExpiresAtUtc!.Value.ToPersianShortDateTime()}")</span>
+                                }
+                                else { <span class="badge bg-label-success">مجاز دائم</span> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+
+    private RenderFragment RenderLogs(IReadOnlyList<DevicePresenceLog> logs) => __builder =>
+    {
+        if (logs.Count == 0)
+        {
+            <div class="text-center text-muted py-4 small">رویدادی ثبت نشده است.</div>
+            return;
+        }
+        <div class="table-responsive" style="max-height: 460px; overflow-y:auto;">
+            <table class="table table-sm table-hover align-middle small mb-0">
+                <thead class="table-light sticky-top">
+                    <tr><th>زمان (جلالی)</th><th>رویداد</th><th>دستگاه</th><th class="ltr-cell">IP / MAC</th><th>شرح</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var l in logs)
+                    {
+                        var badge = l.EventType switch
+                        {
+                            "Online" => "bg-label-success",
+                            "RogueDetected" => "bg-label-danger",
+                            "IpChanged" => "bg-label-warning",
+                            "Blocked" => "bg-label-dark",
+                            "Authorized" => "bg-label-info",
+                            _ => "bg-label-secondary"
+                        };
+                        var fa = l.EventType switch
+                        {
+                            "Online" => "آنلاین شد",
+                            "Offline" => "آفلاین شد",
+                            "RogueDetected" => "کشف ناشناس",
+                            "IpChanged" => "تغییر IP",
+                            "Blocked" => "بلاک",
+                            "Authorized" => "تایید مجوز",
+                            _ => l.EventType
+                        };
+                        <tr>
+                            <td class="text-nowrap">@l.OccurredAtUtc.ToPersianShortDateTime()</td>
+                            <td><span class="badge @badge">@fa</span></td>
+                            <td>@(l.DeviceName ?? "—")</td>
+                            <td class="ltr-cell font-monospace" style="font-size:.72rem">@l.IpAddress<br /><span class="text-muted">@l.MacAddress</span></td>
+                            <td>@l.Details</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+}

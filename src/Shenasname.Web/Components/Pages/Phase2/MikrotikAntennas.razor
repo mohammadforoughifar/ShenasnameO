@@ -1,0 +1,514 @@
+@page "/mikrotik-antennas"
+@attribute [Authorize(Policy = AppPermissions.ViewMikrotik)]
+@inject IMikrotikService MikrotikService
+@inject ICurrentUserContext CurrentUser
+
+<PageTitle>آنتن‌های میکروتیک</PageTitle>
+
+<div dir="rtl">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+            <h4 class="fw-bold mb-1"><i class="ti ti-access-point text-warning me-2"></i>پایش آنتن‌ها و لینک‌های رادیویی MikroTik</h4>
+            <p class="text-muted small mb-0">پایش کیفیت لینک‌های PtP (سیگنال، Noise Floor، SNR، CCQ و نرخ انتقال)، اتصال به سوئیچ و حفاظت از داده‌های دستی در اسکن مجدد</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <div class="btn-group btn-group-sm" role="group">
+                <button type="button" class="btn @(_view == "links" ? "btn-primary" : "btn-outline-primary")" @onclick='() => _view = "links"'><i class="ti ti-topology-star-3 me-1"></i>لینک‌های PtP</button>
+                <button type="button" class="btn @(_view == "table" ? "btn-primary" : "btn-outline-primary")" @onclick='() => _view = "table"'><i class="ti ti-list me-1"></i>جدول کامل</button>
+            </div>
+            <button type="button" class="btn btn-sm @(_conflicts.Count > 0 ? "btn-warning" : "btn-label-secondary")" @onclick="() => _showConflicts = true">
+                <i class="ti ti-git-compare me-1"></i>مغایرت‌های اسکن
+                @if (_conflicts.Count > 0) { <span class="badge bg-white text-dark ms-1">@_conflicts.Count</span> }
+            </button>
+            @if (_canManage)
+            {
+                <button type="button" class="btn btn-sm btn-label-info" @onclick="() => ScanAsync(null)" disabled="@_busy">
+                    <i class="ti ti-radar me-1"></i>اسکن همه
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" @onclick="() => OpenEdit(null)"><i class="ti ti-plus me-1"></i>آنتن جدید</button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+    }
+
+    @if (_loading)
+    {
+        <div class="text-center py-5"><span class="spinner-border text-primary"></span></div>
+    }
+    else
+    {
+        var onlineAntennas = _items.Where(a => a.IsOnline).ToList();
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-md">
+                <div class="card border-0 shadow-sm"><div class="card-body py-3">
+                    <div class="text-muted small">کل آنتن‌ها</div>
+                    <h4 class="fw-bold mb-0 mt-1">@_items.Count</h4>
+                </div></div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="card border-0 shadow-sm"><div class="card-body py-3">
+                    <div class="text-muted small">آنلاین / آفلاین</div>
+                    <h4 class="fw-bold mb-0 mt-1"><span class="text-success">@onlineAntennas.Count</span> / <span class="text-danger">@(_items.Count - onlineAntennas.Count)</span></h4>
+                </div></div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="card border-0 shadow-sm"><div class="card-body py-3">
+                    <div class="text-muted small">میانگین سیگنال</div>
+                    <h4 class="fw-bold mb-0 mt-1 text-primary">@Avg(onlineAntennas.Select(a => a.SignalStrengthDbm)) <small class="fs-6 text-muted">dBm</small></h4>
+                </div></div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="card border-0 shadow-sm"><div class="card-body py-3">
+                    <div class="text-muted small">میانگین SNR</div>
+                    <h4 class="fw-bold mb-0 mt-1 text-info">@Avg(onlineAntennas.Select(a => a.SnrDb)) <small class="fs-6 text-muted">dB</small></h4>
+                </div></div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="card border-0 shadow-sm"><div class="card-body py-3">
+                    <div class="text-muted small">میانگین CCQ</div>
+                    <h4 class="fw-bold mb-0 mt-1 text-success">@Avg(onlineAntennas.Select(a => a.CcqPercent))<small class="fs-6 text-muted">%</small></h4>
+                </div></div>
+            </div>
+        </div>
+
+        <div class="row g-2 mb-3">
+            <div class="col-md-5">
+                <div class="input-group input-group-sm">
+                    <span class="input-group-text"><i class="ti ti-search"></i></span>
+                    <input class="form-control" placeholder="جستجوی Identity، IP، SSID، مدل یا موقعیت..." @bind="_search" @bind:event="oninput" />
+                </div>
+            </div>
+        </div>
+
+        @if (_view == "links")
+        {
+            var links = BuildPtpLinks();
+            <div class="row g-3 mb-4">
+                @foreach (var link in links)
+                {
+                    var bothUp = link.A.IsOnline && (link.B?.IsOnline ?? false);
+                    var anyUp = link.A.IsOnline || (link.B?.IsOnline ?? false);
+                    <div class="col-12 col-xl-6">
+                        <div class="card border-0 shadow-sm h-100">
+                            <div class="card-header bg-transparent d-flex justify-content-between align-items-center py-3">
+                                <div>
+                                    <span class="badge @(!anyUp ? "bg-label-danger" : bothUp ? "bg-label-success" : "bg-label-warning") me-2">
+                                        @(!anyUp ? "لینک قطع" : bothUp ? "لینک برقرار" : "یک‌طرفه / افت کیفیت")
+                                    </span>
+                                    <strong class="ltr">@(link.A.Ssid ?? link.B?.Ssid ?? "Wireless PtP")</strong>
+                                </div>
+                                <small class="text-muted">@(link.A.WirelessBand ?? link.B?.WirelessBand) • فاصله @(link.A.LinkDistanceKm ?? "—") km</small>
+                            </div>
+                            <div class="card-body">
+                                <div class="row align-items-center g-2 text-center">
+                                    <div class="col-5">@AntennaMiniCard(link.A)</div>
+                                    <div class="col-2 text-muted">
+                                        <i class="ti ti-arrows-left-right fs-3 @(bothUp ? "text-success" : "text-danger") d-block"></i>
+                                        <small class="d-block ltr mt-1">@(link.A.TxRateMbps ?? link.B?.TxRateMbps ?? "—")</small>
+                                    </div>
+                                    <div class="col-5">
+                                        @if (link.B is not null) { @AntennaMiniCard(link.B) }
+                                        else { <div class="text-muted small">Peer ثبت‌نشده<br /><code class="ltr">@link.A.PeerAntennaIp</code></div> }
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+                @if (Unpaired().Any())
+                {
+                    <div class="col-12"><div class="alert alert-secondary small mb-0">آنتن‌های بدون جفت PtP: @string.Join("، ", Unpaired().Select(a => a.IdentityName))</div></div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="card border-0 shadow-sm">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>آنتن / مدل</th>
+                                <th class="ltr-cell">IP / MAC</th>
+                                <th>SSID / فرکانس</th>
+                                <th style="min-width: 130px;">سیگنال / SNR</th>
+                                <th style="min-width: 110px;">CCQ</th>
+                                <th>نرخ Tx/Rx</th>
+                                <th>Peer / سوئیچ</th>
+                                <th>سلامت برد</th>
+                                <th>وضعیت</th>
+                                <th class="text-center">عملیات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var a in Filtered())
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-bold text-dark ltr">@a.IdentityName</div>
+                                        <small class="text-muted">@a.Model</small>
+                                        <div class="text-muted" style="font-size:.7rem">ROS @(a.RouterOsVersion ?? "—")</div>
+                                    </td>
+                                    <td class="ltr-cell font-monospace" style="font-size:.75rem">
+                                        <div class="text-primary fw-semibold">@a.IpAddress</div>
+                                        <div class="text-muted">@(a.MacAddress ?? "—")</div>
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold ltr">@(a.Ssid ?? "—")</div>
+                                        <small class="text-muted ltr">@(a.FrequencyMhz?.ToString() ?? "—") MHz (@(a.ChannelWidth ?? "—"))</small>
+                                    </td>
+                                    <td>
+                                        @SignalWidget(a.SignalStrengthDbm)
+                                        <div class="text-muted mt-1 ltr" style="font-size:.7rem">Noise: @(a.NoiseFloorDbm?.ToString() ?? "—") | SNR: @(a.SnrDb?.ToString() ?? "—") dB</div>
+                                    </td>
+                                    <td>
+                                        @if (a.CcqPercent.HasValue)
+                                        {
+                                            <div class="d-flex justify-content-between" style="font-size:.72rem"><span>@a.CcqPercent%</span></div>
+                                            <div class="progress" style="height:5px">
+                                                <div class="progress-bar @(a.CcqPercent >= 90 ? "bg-success" : a.CcqPercent >= 75 ? "bg-warning" : "bg-danger")" style="width:@a.CcqPercent%"></div>
+                                            </div>
+                                        }
+                                        else { <span class="text-muted">—</span> }
+                                    </td>
+                                    <td class="ltr small" style="font-size:.74rem">
+                                        <div><i class="ti ti-arrow-up text-success"></i> @(a.TxRateMbps ?? "—")</div>
+                                        <div><i class="ti ti-arrow-down text-primary"></i> @(a.RxRateMbps ?? "—")</div>
+                                    </td>
+                                    <td>
+                                        <div class="ltr" style="font-size:.75rem"><i class="ti ti-access-point me-1"></i>@(a.PeerAntennaName ?? a.PeerAntennaIp ?? "—")</div>
+                                        <small class="text-muted ltr">@(a.SwitchCode ?? "—") @(a.SwitchPort)</small>
+                                    </td>
+                                    <td class="small" style="font-size:.74rem">
+                                        <div>CPU: @(a.CpuLoadPercent?.ToString() ?? "—")%</div>
+                                        <div>دما: @(a.TemperatureC?.ToString() ?? "—")°C</div>
+                                    </td>
+                                    <td>
+                                        <span class="badge @(a.IsOnline ? "bg-label-success" : "bg-label-danger")">
+                                            <span class="online-dot @(a.IsOnline ? "bg-success" : "bg-danger") me-1"></span>@(a.IsOnline ? "آنلاین" : "آفلاین")
+                                        </span>
+                                        @if (_conflicts.Any(c => c.AntennaId == a.Id)) { <span class="badge bg-label-warning d-block mt-1">مغایرت اسکن</span> }
+                                        <div class="text-muted mt-1" style="font-size:.68rem">@(a.LastSeenAtUtc?.ToRelativePersian())</div>
+                                    </td>
+                                    <td class="text-center">
+                                        <div class="d-flex justify-content-center gap-1">
+                                            @if (_canManage)
+                                            {
+                                                <button type="button" class="btn btn-xs btn-label-info" @onclick="() => ScanAsync(a.Id)" disabled="@_busy" title="اسکن"><i class="ti ti-radar"></i></button>
+                                                <button type="button" class="btn btn-xs btn-label-secondary" @onclick="() => OpenEdit(a)" title="ویرایش"><i class="ti ti-edit"></i></button>
+                                                @if (_confirmDeleteId == a.Id)
+                                                {
+                                                    <button type="button" class="btn btn-xs btn-danger" @onclick="() => DeleteAsync(a)">حذف؟</button>
+                                                }
+                                                else
+                                                {
+                                                    <button type="button" class="btn btn-xs btn-label-danger" @onclick="() => _confirmDeleteId = a.Id" title="حذف"><i class="ti ti-trash"></i></button>
+                                                }
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@* ==================== Edit Modal ==================== *@
+@if (_editItem is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _editItem = null"></div>
+    <div class="shenasname-modal" @onclick="() => _editItem = null">
+        <div class="modal-dialog modal-lg modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">@(_editItem.Id == 0 ? "افزودن آنتن میکروتیک" : $"ویرایش {_editItem.IdentityName}")</h5>
+                    <button type="button" class="btn-close" @onclick="() => _editItem = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3 small">
+                        <div class="col-md-4"><label class="form-label">Identity <span class="text-danger">*</span></label><input class="form-control ltr" @bind="_editItem.IdentityName" /></div>
+                        <div class="col-md-4"><label class="form-label">IP <span class="text-danger">*</span></label><input class="form-control ltr" @bind="_editItem.IpAddress" /></div>
+                        <div class="col-md-4"><label class="form-label">MAC</label><input class="form-control ltr" @bind="_editItem.MacAddress" /></div>
+                        <div class="col-md-6"><label class="form-label">مدل</label><input class="form-control" @bind="_editItem.Model" /></div>
+                        <div class="col-md-3"><label class="form-label">فرم‌فاکتور</label><input class="form-control" @bind="_editItem.FormFactor" /></div>
+                        <div class="col-md-3"><label class="form-label">RouterOS</label><input class="form-control ltr" @bind="_editItem.RouterOsVersion" /></div>
+                        <div class="col-md-4">
+                            <label class="form-label">مد بی‌سیم</label>
+                            <select class="form-select ltr" @bind="_editItem.WirelessMode">
+                                <option value="bridge">bridge (AP)</option>
+                                <option value="station-bridge">station-bridge</option>
+                                <option value="ap-bridge">ap-bridge</option>
+                                <option value="station">station</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4"><label class="form-label">SSID</label><input class="form-control ltr" @bind="_editItem.Ssid" /></div>
+                        <div class="col-md-4"><label class="form-label">فرکانس (MHz)</label><input type="number" class="form-control ltr" @bind="_editItem.FrequencyMhz" /></div>
+                        <div class="col-md-4"><label class="form-label">پهنای کانال</label><input class="form-control ltr" placeholder="80MHz / 2160MHz" @bind="_editItem.ChannelWidth" /></div>
+                        <div class="col-md-4">
+                            <label class="form-label">باند</label>
+                            <select class="form-select ltr" @bind="_editItem.WirelessBand">
+                                <option value="5GHz-ac">5GHz-ac</option><option value="5GHz-n">5GHz-n</option>
+                                <option value="2.4GHz-g/n">2.4GHz</option><option value="60GHz">60GHz</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4"><label class="form-label">پورت WebFig / WinBox</label>
+                            <div class="input-group input-group-sm mt-1 ltr">
+                                <input type="number" class="form-control" @bind="_editItem.WebFigPort" title="WebFig" />
+                                <input type="number" class="form-control" @bind="_editItem.WinBoxPort" title="WinBox" />
+                            </div>
+                        </div>
+                        <div class="col-12"><hr class="my-1" /><h6 class="fw-bold mb-0">طرف مقابل لینک (Peer) و محل اتصال</h6></div>
+                        <div class="col-md-4"><label class="form-label">IP آنتن مقابل</label><input class="form-control ltr" @bind="_editItem.PeerAntennaIp" /></div>
+                        <div class="col-md-4"><label class="form-label">نام آنتن مقابل</label><input class="form-control ltr" @bind="_editItem.PeerAntennaName" /></div>
+                        <div class="col-md-4"><label class="form-label">فاصله لینک (km)</label><input class="form-control ltr" @bind="_editItem.LinkDistanceKm" /></div>
+                        <div class="col-md-4"><label class="form-label">کد سوئیچ متصل</label><input class="form-control ltr" @bind="_editItem.SwitchCode" /></div>
+                        <div class="col-md-4"><label class="form-label">پورت سوئیچ</label><input class="form-control ltr" @bind="_editItem.SwitchPort" /></div>
+                        <div class="col-md-4"><label class="form-label">واحد سازمانی</label><input class="form-control" @bind="_editItem.DepartmentName" /></div>
+                        <div class="col-md-8"><label class="form-label">موقعیت فیزیکی / دکل</label><input class="form-control" @bind="_editItem.Location" /></div>
+                        <div class="col-md-4">
+                            <label class="form-label">SNMP Community @(!string.IsNullOrEmpty(_editItem.EncryptedSnmpCommunity) ? "(تغییر اختیاری)" : "")</label>
+                            <input type="password" class="form-control ltr" autocomplete="new-password" placeholder="@(!string.IsNullOrEmpty(_editItem.EncryptedSnmpCommunity) ? "••••••••" : "public")" @bind="_newCommunity" />
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" @onclick="() => _editItem = null">انصراف</button>
+                    <button type="button" class="btn btn-primary" @onclick="SaveAsync" disabled="@_busy"><i class="ti ti-device-floppy me-1"></i>ذخیره</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ==================== Scan Conflicts Modal ==================== *@
+@if (_showConflicts)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _showConflicts = false"></div>
+    <div class="shenasname-modal" @onclick="() => _showConflicts = false">
+        <div class="modal-dialog modal-xl modal-dialog-centered" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold mb-0"><i class="ti ti-git-compare text-warning me-1"></i>تایید یا رد تغییرات اسکن مجدد آنتن‌های میکروتیک (حفاظت از داده‌های دستی)</h5>
+                    <button type="button" class="btn-close" @onclick="() => _showConflicts = false"></button>
+                </div>
+                <div class="modal-body">
+                    @if (_conflicts.Count == 0)
+                    {
+                        <div class="text-center py-4 text-muted"><i class="ti ti-circle-check fs-1 text-success d-block mb-2"></i>هیچ مغایرت در انتظار بازبینی وجود ندارد.</div>
+                    }
+                    else
+                    {
+                        @foreach (var c in _conflicts)
+                        {
+                            <div class="border rounded-4 p-3 mb-3">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+                                    <strong>IP: <code class="ltr">@c.IpAddress</code> — @c.CurrentIdentityName</strong>
+                                    <small class="text-muted">تشخیص: @c.DetectedAtUtc.ToPersianShortDateTime()</small>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered small mb-2">
+                                        <thead class="table-light"><tr><th>فیلد</th><th>مقدار فعلی (ثبت دستی)</th><th>مقدار کشف‌شده در اسکن</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var row in DiffRows(c).Where(r => r.Differs))
+                                            {
+                                                <tr>
+                                                    <td class="fw-semibold">@row.Field</td>
+                                                    <td class="text-danger ltr">@(row.Current ?? "—")</td>
+                                                    <td class="text-success ltr">@(row.Discovered ?? "—")</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div class="d-flex justify-content-end gap-2">
+                                    <button type="button" class="btn btn-sm btn-success" @onclick="() => ResolveAsync(c.Id, true)"><i class="ti ti-check me-1"></i>تایید و اعمال مقادیر اسکن</button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => ResolveAsync(c.Id, false)"><i class="ti ti-x me-1"></i>رد و حفظ مقادیر دستی</button>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _busy;
+    private bool _canManage;
+    private string _view = "links";
+    private string _search = "";
+    private string? _message;
+    private bool _isError;
+
+    private IReadOnlyList<MikrotikAntenna> _items = [];
+    private IReadOnlyList<MikrotikScanConflict> _conflicts = [];
+    private MikrotikAntenna? _editItem;
+    private string? _newCommunity;
+    private bool _showConflicts;
+    private int? _confirmDeleteId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canManage = await CurrentUser.HasPermissionAsync(AppPermissions.ManageSwitches);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _items = await MikrotikService.ListAsync();
+        _conflicts = await MikrotikService.GetConflictsAsync(true);
+        _loading = false;
+    }
+
+    private IEnumerable<MikrotikAntenna> Filtered() => string.IsNullOrWhiteSpace(_search)
+        ? _items
+        : _items.Where(a => a.IdentityName.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                            a.IpAddress.Contains(_search.Trim()) ||
+                            (a.Ssid?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ?? false) ||
+                            (a.Location?.Contains(_search.Trim()) ?? false));
+
+    private List<(MikrotikAntenna A, MikrotikAntenna? B)> BuildPtpLinks()
+    {
+        var filtered = Filtered().ToList();
+        var used = new HashSet<int>();
+        var links = new List<(MikrotikAntenna, MikrotikAntenna?)>();
+        foreach (var a in filtered.Where(a => !string.IsNullOrWhiteSpace(a.PeerAntennaIp)).OrderBy(a => a.Id))
+        {
+            if (!used.Add(a.Id)) continue;
+            var b = _items.FirstOrDefault(x => string.Equals(x.IpAddress, a.PeerAntennaIp, StringComparison.OrdinalIgnoreCase));
+            if (b is not null) used.Add(b.Id);
+            links.Add((a, b));
+        }
+        return links;
+    }
+
+    private IEnumerable<MikrotikAntenna> Unpaired()
+    {
+        var paired = BuildPtpLinks().SelectMany(l => l.B is null ? new[] { l.A.Id } : new[] { l.A.Id, l.B.Id }).ToHashSet();
+        return Filtered().Where(a => !paired.Contains(a.Id));
+    }
+
+    private async Task ScanAsync(int? id)
+    {
+        _busy = true;
+        try
+        {
+            var (ok, msg) = await MikrotikService.ScanAsync(id);
+            Show(msg, !ok);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void OpenEdit(MikrotikAntenna? a)
+    {
+        _newCommunity = null;
+        _editItem = a is null
+            ? new MikrotikAntenna { WirelessMode = "bridge", WirelessBand = "5GHz-ac", FrequencyMhz = 5180, WebFigPort = 80, WinBoxPort = 8291 }
+            : new MikrotikAntenna
+            {
+                Id = a.Id, IdentityName = a.IdentityName, Model = a.Model, FormFactor = a.FormFactor,
+                SerialNumber = a.SerialNumber, RouterOsVersion = a.RouterOsVersion, IpAddress = a.IpAddress, MacAddress = a.MacAddress,
+                WebFigPort = a.WebFigPort, WinBoxPort = a.WinBoxPort, EncryptedSnmpCommunity = a.EncryptedSnmpCommunity,
+                WirelessMode = a.WirelessMode, Ssid = a.Ssid, FrequencyMhz = a.FrequencyMhz, ChannelWidth = a.ChannelWidth,
+                WirelessBand = a.WirelessBand, PeerAntennaIp = a.PeerAntennaIp, PeerAntennaName = a.PeerAntennaName,
+                PeerMacAddress = a.PeerMacAddress, LinkDistanceKm = a.LinkDistanceKm, SwitchCode = a.SwitchCode,
+                SwitchPort = a.SwitchPort, DepartmentName = a.DepartmentName, Location = a.Location, Status = a.Status
+            };
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editItem is null) return;
+        _busy = true;
+        try
+        {
+            await MikrotikService.SaveAsync(new MikrotikSaveRequest(_editItem, string.IsNullOrWhiteSpace(_newCommunity) ? null : _newCommunity));
+            _editItem = null;
+            Show("اطلاعات آنتن ذخیره شد.", false);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ForbiddenAccessException) { Show(ex.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private async Task DeleteAsync(MikrotikAntenna a)
+    {
+        _confirmDeleteId = null;
+        await MikrotikService.DeleteAsync(a.Id);
+        Show($"آنتن {a.IdentityName} حذف شد.", false);
+        await LoadAsync();
+    }
+
+    private async Task ResolveAsync(int id, bool approve)
+    {
+        await MikrotikService.ResolveConflictAsync(id, approve);
+        Show(approve ? "مقادیر کشف‌شده روی آنتن اعمال شد." : "مغایرت رد شد و مقادیر دستی حفظ گردید.", false);
+        await LoadAsync();
+    }
+
+    private static string Avg(IEnumerable<int?> values)
+    {
+        var v = values.Where(x => x.HasValue).Select(x => x!.Value).ToList();
+        return v.Count == 0 ? "—" : v.Average().ToString("0.#");
+    }
+
+    private static IEnumerable<(string Field, string? Current, string? Discovered, bool Differs)> DiffRows(MikrotikScanConflict c)
+    {
+        (string, string?, string?)[] rows =
+        [
+            ("Identity", c.CurrentIdentityName, c.DiscoveredIdentityName),
+            ("Model", c.CurrentModel, c.DiscoveredModel),
+            ("MAC", c.CurrentMacAddress, c.DiscoveredMacAddress),
+            ("SSID", c.CurrentSsid, c.DiscoveredSsid),
+            ("Wireless Mode", c.CurrentWirelessMode, c.DiscoveredWirelessMode),
+            ("Frequency (MHz)", c.CurrentFrequencyMhz?.ToString(), c.DiscoveredFrequencyMhz?.ToString()),
+            ("Switch Code", c.CurrentSwitchCode, c.DiscoveredSwitchCode),
+            ("Peer IP", c.CurrentPeerIp, c.DiscoveredPeerIp)
+        ];
+        return rows.Select(r => (r.Item1, r.Item2, r.Item3,
+            !string.IsNullOrWhiteSpace(r.Item3) && !string.Equals(r.Item2 ?? "", r.Item3, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void Show(string msg, bool error) { _message = msg; _isError = error; }
+
+    private RenderFragment SignalWidget(int? dbm) => __builder =>
+    {
+        var (lit, tone) = NetworkUi.SignalBars(dbm);
+        <div class="d-flex align-items-center gap-2 ltr">
+            <span class="signal-bars">
+                @for (var i = 1; i <= 5; i++)
+                {
+                    var h = 4 + i * 2;
+                    <span class="@(i <= lit ? "on-" + tone : "")" style="height:@(h)px"></span>
+                }
+            </span>
+            <strong class="text-@(tone == "good" ? "success" : tone == "mid" ? "warning" : "danger")">@(dbm?.ToString() ?? "—") dBm</strong>
+        </div>
+    };
+
+    private RenderFragment AntennaMiniCard(MikrotikAntenna a) => __builder =>
+    {
+        <div class="border rounded-4 p-2 h-100 @(a.IsOnline ? "" : "border-danger bg-label-danger")">
+            <div class="fw-bold ltr small">@a.IdentityName</div>
+            <div class="text-muted ltr mb-2" style="font-size:.72rem">@a.IpAddress</div>
+            <div class="d-flex justify-content-center">@SignalWidget(a.SignalStrengthDbm)</div>
+            <div class="small mt-1">CCQ: <strong>@(a.CcqPercent?.ToString() ?? "—")%</strong></div>
+            @if (_canManage)
+            {
+                <button type="button" class="btn btn-xs btn-label-primary mt-2" @onclick="() => OpenEdit(a)"><i class="ti ti-edit me-1"></i>شناسنامه</button>
+            }
+        </div>
+    };
+}

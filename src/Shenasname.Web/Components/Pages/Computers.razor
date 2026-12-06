@@ -1,0 +1,626 @@
+@page "/computers"
+@attribute [Authorize(Policy = AppPermissions.ViewComputers)]
+@implements IDisposable
+@inject IComputerService ComputerService
+@inject IDashboardService DashboardService
+@inject ICurrentUserContext CurrentUser
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>شناسنامه کلاینت‌ها و سرورها</PageTitle>
+
+<div dir="rtl">
+    <!-- Summary KPIs -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer hover-card" @onclick='() => SetKindFilter("all")'>
+                <div class="card-body d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-muted small d-block">کل ناوگان شناسایی‌شده</span>
+                        <h3 class="fw-bold mb-1 text-dark">@_kpiTotal</h3>
+                        <span class="text-primary small" style="font-size: 0.72rem;">نمایش همه سیستم‌ها</span>
+                    </div>
+                    <div class="avatar avatar-lg bg-label-primary rounded-3 p-2"><i class="ti ti-devices fs-2"></i></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer hover-card" @onclick='() => SetOnlineFilter(_filter.OnlineStatus == "online" ? "all" : "online")'>
+                <div class="card-body d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-muted small d-block">سیستم‌های آنلاین / آماده</span>
+                        <h3 class="fw-bold mb-1 text-success">@_kpiOnline</h3>
+                        <span class="text-muted small" style="font-size: 0.72rem;">فعالیت در ۱۵ دقیقه اخیر</span>
+                    </div>
+                    <div class="avatar avatar-lg bg-label-success rounded-3 p-2"><i class="ti ti-plug-connected fs-2"></i></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer hover-card" @onclick="ToggleMissingOwner">
+                <div class="card-body d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-muted small d-block">فاقد کد یا واحد سازمانی</span>
+                        <h3 class="fw-bold mb-1 text-warning">@_kpiMissingOwner</h3>
+                        @if (_filter.OnlyMissingOwner)
+                        {
+                            <span class="badge bg-label-warning small">فیلتر فعال — لغو با کلیک</span>
+                        }
+                        else
+                        {
+                            <span class="text-muted small" style="font-size: 0.72rem;">کلیک جهت فیلتر فوری</span>
+                        }
+                    </div>
+                    <div class="avatar avatar-lg bg-label-warning rounded-3 p-2"><i class="ti ti-user-exclamation fs-2"></i></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-xl-3">
+            <div class="card border-0 shadow-sm h-100 cursor-pointer hover-card" @onclick='() => SetSecurityFilter(_filter.SecurityStatus == "at_risk" ? "all" : "at_risk")'>
+                <div class="card-body d-flex justify-content-between align-items-center">
+                    <div>
+                        <span class="text-muted small d-block">نیازمند تقویت امنیتی و ارتقا</span>
+                        <h3 class="fw-bold mb-1 text-danger">@_kpiAtRisk</h3>
+                        @if (_filter.SecurityStatus == "at_risk")
+                        {
+                            <span class="badge bg-label-danger small">فیلتر فعال — لغو با کلیک</span>
+                        }
+                        else
+                        {
+                            <span class="text-primary small fw-semibold" style="font-size: 0.72rem;">ورود به بررسی هوشمند <i class="ti ti-arrow-left"></i></span>
+                        }
+                    </div>
+                    <div class="avatar avatar-lg bg-label-danger rounded-3 p-2"><i class="ti ti-shield-exclamation fs-2"></i></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm rounded-3">
+        <div class="card-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <h5 class="card-title mb-0 fw-bold me-2">شناسنامه کلاینت‌ها و سرورها</h5>
+                <div class="nav-align-top">
+                    <ul class="nav nav-pills gap-1" role="tablist">
+                        <li class="nav-item">
+                            <button type="button" class="btn btn-sm @(_filter.DeviceKind is "all" or null ? "btn-primary" : "btn-label-secondary")" @onclick='() => SetKindFilter("all")'>
+                                همه <span class="inline-count-pill @(_filter.DeviceKind is "all" or null ? "bg-white text-primary" : "pill-dark")">@_kpiTotal</span>
+                            </button>
+                        </li>
+                        <li class="nav-item">
+                            <button type="button" class="btn btn-sm @(_filter.DeviceKind == "client" ? "btn-primary" : "btn-label-secondary")" @onclick='() => SetKindFilter("client")'>
+                                <i class="ti ti-device-desktop me-1"></i>کلاینت‌ها
+                            </button>
+                        </li>
+                        <li class="nav-item">
+                            <button type="button" class="btn btn-sm @(_filter.DeviceKind == "server" ? "btn-primary" : "btn-label-secondary")" @onclick='() => SetKindFilter("server")'>
+                                <i class="ti ti-server me-1"></i>سرورها
+                            </button>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="/client-intelligence" class="btn btn-sm btn-dark d-inline-flex align-items-center gap-1 px-3 shadow-xs">
+                    <i class="ti ti-brain text-warning"></i><span>بررسی هوشمند و پیشنهاد خرید</span>
+                </a>
+                <a href="@ExcelExportUrl" class="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1 px-3" target="_blank">
+                    <i class="ti ti-file-spreadsheet"></i><span>خروجی Excel</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="card-body">
+            @if (!string.IsNullOrEmpty(_message))
+            {
+                <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible py-2 small" role="alert">
+                    @_message
+                    <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+                </div>
+            }
+
+            <!-- Filters -->
+            <div class="row g-2 align-items-end mb-3">
+                <div class="col-12 col-md-4 col-xl-3">
+                    <label class="form-label small text-muted mb-1">جستجو</label>
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="ti ti-search"></i></span>
+                        <input type="text" class="form-control" placeholder="جستجو (کد پرسنلی، نام، IP، واحد، CPU)..."
+                               @bind="_searchText" @bind:event="oninput" @bind:after="DebouncedSearchAsync" @onkeydown="OnSearchKeyDown" />
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label small text-muted mb-1">واحد سازمانی</label>
+                    <select class="form-select form-select-sm" @bind="_filter.Department" @bind:after="ApplyFiltersAsync">
+                        <option value="All">-- همه واحدها --</option>
+                        @foreach (var d in _departments)
+                        {
+                            <option value="@d">@d</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-6 col-md-2 col-xl-2">
+                    <label class="form-label small text-muted mb-1">وضعیت اتصال</label>
+                    <select class="form-select form-select-sm" @bind="_filter.OnlineStatus" @bind:after="ApplyFiltersAsync">
+                        <option value="all">همه</option>
+                        <option value="online">آنلاین</option>
+                        <option value="offline">آفلاین</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3 col-xl-2">
+                    <label class="form-label small text-muted mb-1">وضعیت امنیت</label>
+                    <select class="form-select form-select-sm" @bind="_filter.SecurityStatus" @bind:after="ApplyFiltersAsync">
+                        <option value="all">همه</option>
+                        <option value="compliant">مطابق (≥۸۰)</option>
+                        <option value="at_risk">پرخطر (&lt;۸۰)</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-2 col-xl-1">
+                    <label class="form-label small text-muted mb-1">نمایش</label>
+                    <select class="form-select form-select-sm" @bind="_filter.PageSize" @bind:after="ApplyFiltersAsync">
+                        <option value="10">۱۰</option>
+                        <option value="25">۲۵</option>
+                        <option value="50">۵۰</option>
+                    </select>
+                </div>
+                <div class="col-12 col-xl-2 d-flex gap-1 justify-content-xl-end">
+                    <button type="button" class="btn btn-sm btn-primary flex-fill" @onclick="ApplyFiltersAsync"><i class="ti ti-filter me-1"></i>اعمال</button>
+                    <div class="btn-group btn-group-sm" role="group">
+                        <button type="button" class="btn @(_cardView ? "btn-outline-secondary" : "btn-secondary")" title="نمایش جدولی" @onclick="() => _cardView = false"><i class="ti ti-list"></i></button>
+                        <button type="button" class="btn @(_cardView ? "btn-secondary" : "btn-outline-secondary")" title="نمایش شبکه‌ای (کارت)" @onclick="() => _cardView = true"><i class="ti ti-layout-grid"></i></button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                @if (_filter.OnlyMissingOwner)
+                {
+                    <span class="badge bg-label-warning cursor-pointer" @onclick="ToggleMissingOwner"><i class="ti ti-user-x me-1"></i>فاقد کد یا واحد <i class="ti ti-x ms-1"></i></span>
+                }
+                @if (!string.IsNullOrWhiteSpace(_filter.Search))
+                {
+                    <span class="badge bg-label-primary cursor-pointer" @onclick="ClearSearch">جستجو: @_filter.Search <i class="ti ti-x ms-1"></i></span>
+                }
+            </div>
+
+            @if (_loading)
+            {
+                <div class="text-center py-5 text-muted">
+                    <div class="spinner-border text-primary mb-2" role="status"></div>
+                    <div class="small">در حال بارگذاری اطلاعات...</div>
+                </div>
+            }
+            else if (_result is null || _result.Items.Count == 0)
+            {
+                <div class="text-center text-muted py-5">
+                    <i class="ti ti-devices-off fs-1 d-block mb-2 opacity-50"></i>
+                    موردی مطابق با فیلتر یافت نشد.
+                </div>
+            }
+            else if (!_cardView)
+            {
+                <!-- Table View -->
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="min-width: 140px;">نام سیستم</th>
+                                <th style="min-width: 120px;">آدرس IPv4</th>
+                                <th style="width: 110px;" class="text-center">کد پرسنلی</th>
+                                <th style="min-width: 160px;">نام و نام خانوادگی</th>
+                                <th style="min-width: 150px;">واحد سازمانی</th>
+                                <th style="width: 90px;" class="text-center">امنیت</th>
+                                <th style="width: 200px;" class="text-center">عملیات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var pc in _result.Items)
+                            {
+                                var edit = GetEdit(pc);
+                                var isServer = pc.OperatingSystem?.Contains("Server") == true;
+                                <tr>
+                                    <td>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="online-dot @(IsOnline(pc) ? "bg-success" : "bg-secondary")" title="@(IsOnline(pc) ? "آنلاین" : "آفلاین")"></span>
+                                            <div>
+                                                <a href="/computer/@pc.Id" class="fw-bold text-dark text-decoration-none ltr d-inline-block">
+                                                    <i class="ti @(isServer ? "ti-server" : "ti-device-desktop") me-1 text-primary"></i>@pc.MachineName
+                                                </a>
+                                                @if (MissingOwner(pc))
+                                                {
+                                                    <span class="badge badge-dot bg-warning ms-1" title="نیازمند تکمیل کد پرسنلی یا واحد سازمانی"></span>
+                                                }
+                                                <div class="text-muted" style="font-size: 0.7rem;">@pc.OperatingSystem</div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <div class="font-monospace ltr text-end fw-semibold">@pc.IPv4Address</div>
+                                        <div class="text-muted font-monospace ltr text-end" style="font-size: 0.68rem;">@pc.MacAddress</div>
+                                    </td>
+                                    <td class="text-center">
+                                        @if (_canManage && _editingId == pc.Id)
+                                        {
+                                            <input type="text" class="form-control form-control-sm text-center ltr" style="width: 95px;" @bind="edit.PersonnelCode" maxlength="32" />
+                                        }
+                                        else
+                                        {
+                                            <span class="badge bg-label-secondary ltr">@(pc.PersonnelCode ?? "—")</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (_canManage && _editingId == pc.Id)
+                                        {
+                                            <input type="text" class="form-control form-control-sm" @bind="edit.FullName" maxlength="128" placeholder="نام پرسنل" />
+                                        }
+                                        else
+                                        {
+                                            <div class="fw-semibold small">@(pc.PersonnelFullName ?? pc.CurrentUser ?? "ثبت نشده")</div>
+                                            <div class="text-muted ltr text-end" style="font-size: 0.7rem;">@pc.CurrentUser</div>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (_canManage && _editingId == pc.Id)
+                                        {
+                                            <select class="form-select form-select-sm" @bind="edit.Department">
+                                                <option value="">-- انتخاب واحد --</option>
+                                                @foreach (var d in _departments)
+                                                {
+                                                    <option value="@d">@d</option>
+                                                }
+                                            </select>
+                                        }
+                                        else
+                                        {
+                                            <span class="small">@(pc.DepartmentName ?? "نامشخص")</span>
+                                        }
+                                    </td>
+                                    <td class="text-center">
+                                        <span class="badge @ScoreBadge(pc.Security?.Score ?? 0)">@(pc.Security?.Score ?? 0)٪</span>
+                                    </td>
+                                    <td class="text-center">
+                                        <div class="d-inline-flex align-items-center gap-1">
+                                            @if (_canManage)
+                                            {
+                                                @if (_editingId == pc.Id)
+                                                {
+                                                    <button type="button" class="btn btn-sm btn-success px-2" title="ذخیره تغییرات" disabled="@_saving" @onclick="() => SaveOwnerAsync(pc.Id)"><i class="ti ti-check"></i></button>
+                                                    <button type="button" class="btn btn-sm btn-label-secondary px-2" title="انصراف" @onclick="() => _editingId = null"><i class="ti ti-x"></i></button>
+                                                }
+                                                else
+                                                {
+                                                    <button type="button" class="btn btn-sm btn-label-primary px-2" title="ویرایش مالک/واحد" @onclick="() => _editingId = pc.Id"><i class="ti ti-edit"></i></button>
+                                                }
+                                            }
+                                            <div class="btn-group">
+                                                <a href="/computers/@pc.Id/rdp" class="btn btn-sm btn-primary px-2" title="ریموت Desktop (RDP)"><i class="ti ti-screen-share"></i></a>
+                                                <button type="button" class="btn btn-sm btn-primary dropdown-toggle dropdown-toggle-split px-1" data-bs-toggle="dropdown" aria-expanded="false">
+                                                    <span class="visually-hidden">ابزارها</span>
+                                                </button>
+                                                <ul class="dropdown-menu dropdown-menu-end">
+                                                    <li><a class="dropdown-item small" href="/computer/@pc.Id"><i class="ti ti-id me-2 text-primary"></i>مشاهده شناسنامه سیستم</a></li>
+                                                    <li><button type="button" class="dropdown-item small" @onclick="() => OpenLabelModal(pc)"><i class="ti ti-barcode me-2 text-dark"></i>چاپ برچسب بارکد سیستم</button></li>
+                                                    @if (_canDelete)
+                                                    {
+                                                        <li><hr class="dropdown-divider" /></li>
+                                                        <li><button type="button" class="dropdown-item small text-danger" @onclick="() => _deleteTarget = pc"><i class="ti ti-trash me-2"></i>حذف سیستم</button></li>
+                                                    }
+                                                </ul>
+                                            </div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <!-- Card Grid View -->
+                <div class="row g-3">
+                    @foreach (var pc in _result.Items)
+                    {
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <div class="card border shadow-xs h-100 hover-card mb-0">
+                                <div class="card-body p-3">
+                                    <div class="d-flex justify-content-between align-items-start mb-2">
+                                        <a href="/computer/@pc.Id" class="fw-bold text-dark text-decoration-none ltr">
+                                            <i class="ti ti-device-desktop text-primary me-1"></i>@pc.MachineName
+                                        </a>
+                                        <span class="badge @(IsOnline(pc) ? "bg-label-success" : "bg-label-secondary")">@(IsOnline(pc) ? "آنلاین" : "آفلاین")</span>
+                                    </div>
+                                    <div class="font-monospace ltr text-end text-primary fw-bold mb-2">@pc.IPv4Address</div>
+                                    <div class="small mb-1"><span class="text-muted">نام پرسنل:</span> <strong>@(pc.PersonnelFullName ?? pc.CurrentUser ?? "نامشخص")</strong></div>
+                                    <div class="row g-2 small mb-3">
+                                        <div class="col-5"><span class="text-muted d-block" style="font-size: 0.7rem;">کد پرسنلی</span><span class="ltr d-inline-block">@(pc.PersonnelCode ?? "—")</span></div>
+                                        <div class="col-7"><span class="text-muted d-block" style="font-size: 0.7rem;">واحد سازمانی</span>@(pc.DepartmentName ?? "—")</div>
+                                    </div>
+                                    <div class="d-flex justify-content-between align-items-center border-top pt-2">
+                                        <span class="badge @ScoreBadge(pc.Security?.Score ?? 0)">امنیت @(pc.Security?.Score ?? 0)٪</span>
+                                        <div class="d-flex gap-1">
+                                            <button type="button" class="btn btn-sm btn-label-dark" title="چاپ بارکد" @onclick="() => OpenLabelModal(pc)"><i class="ti ti-barcode"></i></button>
+                                            <a href="/computers/@pc.Id/rdp" class="btn btn-sm btn-label-primary" title="RDP"><i class="ti ti-screen-share"></i></a>
+                                            <a href="/computer/@pc.Id" class="btn btn-sm btn-primary" title="مشاهده شناسنامه کامل"><i class="ti ti-chevron-left"></i></a>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        @if (_result is not null)
+        {
+            <Pagination Page="_result.Page" PageSize="_result.PageSize" TotalCount="_result.TotalCount" OnPageChanged="OnPageChangedAsync" />
+        }
+    </div>
+</div>
+
+@* Barcode / QR Label Modal *@
+@if (_labelTarget is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="CloseLabelModal"></div>
+    <div class="shenasname-modal" @onclick="CloseLabelModal">
+        <div class="modal-dialog modal-dialog-centered" style="max-width: 580px; width: 100%;" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold">چاپ لیبل بارکد شناسنامه سیستم (@_labelTarget.MachineName)</h5>
+                    <button type="button" class="btn-close" @onclick="CloseLabelModal"></button>
+                </div>
+                <div class="modal-body">
+                    <h6 class="fw-bold mb-2 small text-dark"><i class="ti ti-adjustments me-1"></i>تنظیمات ابعاد لیبل دستگاه بارکدزن (میلی‌متر)</h6>
+                    <div class="row g-2 mb-3">
+                        <div class="col-6 col-md-3">
+                            <label class="small text-muted d-block">عرض لیبل (mm)</label>
+                            <input type="number" class="form-control form-control-sm" min="20" max="100" @bind="_labelWidth" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="small text-muted d-block">ارتفاع لیبل (mm)</label>
+                            <input type="number" class="form-control form-control-sm" min="15" max="60" @bind="_labelHeight" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="small text-muted d-block">سایز QR (درجه)</label>
+                            <input type="number" class="form-control form-control-sm" min="2" max="10" @bind="_qrSize" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="small text-muted d-block">سایز فونت (pt)</label>
+                            <input type="number" class="form-control form-control-sm" min="6" max="16" @bind="_fontSize" />
+                        </div>
+                        <div class="col-12">
+                            <label class="small text-muted d-block">متن واحد سازمانی روی لیبل</label>
+                            <input type="text" class="form-control form-control-sm" maxlength="60" @bind="_labelDepartment" />
+                        </div>
+                    </div>
+                    <span class="text-muted small d-block mb-2">پیش‌نمایش لیبل خروجی دستگاه بارکدزن (تولید محلی و امن QR):</span>
+                    <div class="border rounded-3 bg-light d-flex justify-content-center align-items-center p-4" style="min-height: 180px;">
+                        <img id="printableBarcodeLabel" src="@LabelSvgUrl" alt="برچسب شناسنامه" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.1);" />
+                    </div>
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-label-secondary" @onclick="CloseLabelModal">بستن</button>
+                    <button type="button" class="btn btn-dark px-4" @onclick="PrintLabelAsync"><i class="ti ti-printer me-1"></i>پرینت</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* Delete confirmation *@
+@if (_deleteTarget is not null)
+{
+    <div class="shenasname-modal-backdrop" @onclick="() => _deleteTarget = null"></div>
+    <div class="shenasname-modal" @onclick="() => _deleteTarget = null">
+        <div class="modal-dialog modal-dialog-centered modal-sm" @onclick:stopPropagation="true">
+            <div class="modal-content border-0 shadow-lg rounded-4" dir="rtl">
+                <div class="modal-body text-center p-4">
+                    <i class="ti ti-trash-x text-danger fs-1 d-block mb-2"></i>
+                    <h5 class="fw-bold">حذف شناسنامه سیستم؟</h5>
+                    <p class="text-muted small">سیستم <strong class="ltr">@_deleteTarget.MachineName</strong> و تمام قطعات و سوابق آن برای همیشه حذف خواهد شد. این عملیات در لاگ ممیزی ثبت می‌شود.</p>
+                    <div class="d-flex justify-content-center gap-2 mt-3">
+                        <button type="button" class="btn btn-label-secondary" @onclick="() => _deleteTarget = null">انصراف</button>
+                        <button type="button" class="btn btn-danger" disabled="@_saving" @onclick="ConfirmDeleteAsync">بله، حذف شود</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed class OwnerEditModel
+    {
+        public string? PersonnelCode { get; set; }
+        public string? FullName { get; set; }
+        public string? Department { get; set; }
+    }
+
+    private readonly ComputerFilter _filter = new() { PageSize = 10, DeviceKind = "all", OnlineStatus = "all", SecurityStatus = "all", Department = "All" };
+    private PagedResult<Computer>? _result;
+    private IReadOnlyList<string> _departments = [];
+    private readonly Dictionary<int, OwnerEditModel> _editCache = new();
+    private string? _searchText;
+    private CancellationTokenSource? _searchDebounce;
+    private bool _loading = true;
+    private bool _saving;
+    private bool _cardView;
+    private int? _editingId;
+    private string? _message;
+    private bool _isError;
+    private bool _canManage;
+    private bool _canDelete;
+
+    private int _kpiTotal, _kpiOnline, _kpiMissingOwner, _kpiAtRisk;
+
+    private Computer? _labelTarget;
+    private int _labelWidth = 50, _labelHeight = 30, _qrSize = 5, _fontSize = 9;
+    private string? _labelDepartment;
+    private Computer? _deleteTarget;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var uri = new Uri(Navigation.Uri);
+        var q = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        if (q["status"] is "online" or "offline") _filter.OnlineStatus = q["status"];
+        if (q["security"] is "at_risk" or "compliant") _filter.SecurityStatus = q["security"];
+        if (!string.IsNullOrWhiteSpace(q["search"])) { _filter.Search = q["search"]; _searchText = _filter.Search; }
+
+        _canManage = await CurrentUser.HasPermissionAsync(AppPermissions.ManageComputers);
+        _canDelete = await CurrentUser.HasPermissionAsync(AppPermissions.DeleteComputers);
+
+        _departments = await ComputerService.GetDepartmentsAsync();
+        await LoadAsync();
+        await LoadKpisAsync();
+    }
+
+    private async Task LoadKpisAsync()
+    {
+        try
+        {
+            var metrics = await DashboardService.GetMetricsAsync();
+            _kpiTotal = metrics.TotalComputers;
+            _kpiOnline = metrics.OnlineComputers;
+            _kpiAtRisk = metrics.AtRiskComputers;
+            var missing = await ComputerService.SearchAsync(new ComputerFilter { OnlyMissingOwner = true, PageSize = 5 });
+            _kpiMissingOwner = missing.TotalCount;
+        }
+        catch (ForbiddenAccessException) { }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _editingId = null;
+        try
+        {
+            _result = await ComputerService.SearchAsync(_filter);
+        }
+        catch (Exception ex) when (ex is not ForbiddenAccessException)
+        {
+            ShowMessage("خطا در بارگذاری لیست سیستم‌ها.", true);
+        }
+        finally { _loading = false; }
+    }
+
+    private OwnerEditModel GetEdit(Computer pc)
+    {
+        if (!_editCache.TryGetValue(pc.Id, out var m))
+        {
+            m = new OwnerEditModel { PersonnelCode = pc.PersonnelCode, FullName = pc.PersonnelFullName, Department = pc.DepartmentName };
+            _editCache[pc.Id] = m;
+        }
+        return m;
+    }
+
+    private async Task DebouncedSearchAsync()
+    {
+        _searchDebounce?.Cancel();
+        var cts = new CancellationTokenSource();
+        _searchDebounce = cts;
+        try
+        {
+            await Task.Delay(350, cts.Token);
+            await ApplyFiltersAsync();
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            _searchDebounce?.Cancel();
+            await ApplyFiltersAsync();
+        }
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        _filter.Search = string.IsNullOrWhiteSpace(_searchText) ? null : _searchText.Trim();
+        _filter.Page = 1;
+        await LoadAsync();
+    }
+
+    private Task SetKindFilter(string kind) { _filter.DeviceKind = kind; return ApplyFiltersAsync(); }
+    private Task SetOnlineFilter(string s) { _filter.OnlineStatus = s; return ApplyFiltersAsync(); }
+    private Task SetSecurityFilter(string s) { _filter.SecurityStatus = s; return ApplyFiltersAsync(); }
+    private Task ToggleMissingOwner() { _filter.OnlyMissingOwner = !_filter.OnlyMissingOwner; return ApplyFiltersAsync(); }
+    private Task ClearSearch() { _searchText = null; return ApplyFiltersAsync(); }
+
+    private async Task OnPageChangedAsync(int page)
+    {
+        _filter.Page = page;
+        await LoadAsync();
+    }
+
+    private async Task SaveOwnerAsync(int id)
+    {
+        if (!_editCache.TryGetValue(id, out var m)) return;
+        _saving = true;
+        try
+        {
+            await ComputerService.AssignOwnerAsync(id, m.PersonnelCode, m.FullName, m.Department);
+            _editingId = null;
+            ShowMessage("مشخصات مالک و واحد سازمانی با موفقیت ذخیره شد.", false);
+            await LoadAsync();
+            await LoadKpisAsync();
+        }
+        catch (Exception ex) when (ex is not ForbiddenAccessException)
+        {
+            ShowMessage("خطا در ذخیره تغییرات.", true);
+        }
+        finally { _saving = false; }
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_deleteTarget is null) return;
+        _saving = true;
+        try
+        {
+            await ComputerService.DeleteAsync(_deleteTarget.Id);
+            _deleteTarget = null;
+            ShowMessage("سیستم از پایگاه داده حذف شد.", false);
+            await LoadAsync();
+            await LoadKpisAsync();
+        }
+        catch (Exception ex) when (ex is not ForbiddenAccessException)
+        {
+            ShowMessage("خطا در حذف سیستم.", true);
+        }
+        finally { _saving = false; }
+    }
+
+    private void OpenLabelModal(Computer pc)
+    {
+        _labelTarget = pc;
+        _labelDepartment = pc.DepartmentName;
+    }
+
+    private void CloseLabelModal() => _labelTarget = null;
+
+    private string LabelSvgUrl =>
+        _labelTarget is null ? "" :
+        $"/computers/{_labelTarget.Id}/label.svg?name={Uri.EscapeDataString(_labelTarget.MachineName)}&ip={Uri.EscapeDataString(_labelTarget.IPv4Address ?? "")}" +
+        $"&department={Uri.EscapeDataString(_labelDepartment ?? "")}&widthMm={_labelWidth}&heightMm={_labelHeight}&qrSize={_qrSize}&fontSizePt={_fontSize}";
+
+    private async Task PrintLabelAsync()
+    {
+        await JS.InvokeVoidAsync("shenasnamePrintLabel", LabelSvgUrl);
+    }
+
+    private string ExcelExportUrl =>
+        $"/computers/export/excel?Search={Uri.EscapeDataString(_filter.Search ?? "")}&Department={Uri.EscapeDataString(_filter.Department ?? "All")}" +
+        $"&OnlineStatus={_filter.OnlineStatus}&SecurityStatus={_filter.SecurityStatus}";
+
+    private void ShowMessage(string msg, bool isError) { _message = msg; _isError = isError; }
+
+    private static bool IsOnline(Computer pc) => (DateTime.UtcNow - pc.LastSeenAtUtc).TotalMinutes <= 15;
+    private static bool MissingOwner(Computer pc) => string.IsNullOrWhiteSpace(pc.PersonnelCode) || string.IsNullOrWhiteSpace(pc.DepartmentName);
+    private static string ScoreBadge(int s) => s >= 80 ? "bg-label-success" : (s >= 60 ? "bg-label-warning" : "bg-label-danger");
+
+    public void Dispose() => _searchDebounce?.Cancel();
+}

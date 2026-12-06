@@ -1,0 +1,6 @@
+@page "/smart-calendar"
+@attribute [Authorize(Policy = AppPermissions.ViewCalendar)]
+
+<PageTitle>تقویم و مدیریت تسک‌ها</PageTitle>
+
+<PhaseRoadmap Title="تقویم و مدیریت تسک‌ها" Icon="ti-calendar-event" Policy="@AppPermissions.ViewCalendar" BoundFields="6" />

@@ -1,0 +1,64 @@
+<div class="card border-0 shadow-sm rounded-4" dir="rtl">
+    <div class="card-body p-4 p-md-5">
+        <div class="row align-items-center g-4">
+            <div class="col-12 col-lg-7">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                    <div class="dash-studio-badge" style="width: 52px; height: 52px;"><i class="ti @Icon fs-2"></i></div>
+                    <div>
+                        <span class="badge bg-label-primary mb-1">فاز ۲ بازسازی مرحله‌ای</span>
+                        <h1 class="h4 fw-bold text-dark mb-0">@Title</h1>
+                    </div>
+                </div>
+                <p class="text-muted mb-3">
+                    زیرساخت امنیتی، سطح دسترسی (<code>@Policy</code>)، منو و مسیر این ماژول آماده و فعال است.
+                    فرم‌ها، جداول و آداپترهای اختصاصی این بخش در گام بعدی بازسازی، با همان ظاهر و فرم‌های نسخه قبلی اما با معماری تمیز و امن جایگزین می‌شوند.
+                </p>
+                @if (BoundFields > 0)
+                {
+                    <div class="alert alert-primary border-0 py-2 px-3 small d-inline-flex align-items-center gap-2 mb-3">
+                        <i class="ti ti-forms fs-5"></i>
+                        <span><strong>@BoundFields</strong> فیلد فرم در نسخه مرجع این صفحه شناسایی و برای بازسازی دقیق ثبت شده است.</span>
+                    </div>
+                }
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="/" class="btn btn-primary px-4"><i class="ti ti-layout-dashboard me-1"></i>بازگشت به داشبورد</a>
+                    <a href="/computers" class="btn btn-outline-secondary"><i class="ti ti-devices me-1"></i>شناسنامه سیستم‌ها</a>
+                </div>
+            </div>
+            <div class="col-12 col-lg-5">
+                <div class="border rounded-4 p-3 bg-light">
+                    <h6 class="fw-bold text-dark mb-3 small">وضعیت بازسازی ماژول‌ها</h6>
+                    <ul class="list-unstyled mb-0 small">
+                        <li class="d-flex align-items-center gap-2 py-2 border-bottom">
+                            <i class="ti ti-circle-check-filled text-success fs-5"></i>
+                            <span>احراز هویت دو حالته (AD / Local) و RBAC یکپارچه</span>
+                            <span class="badge bg-label-success ms-auto">فاز ۱</span>
+                        </li>
+                        <li class="d-flex align-items-center gap-2 py-2 border-bottom">
+                            <i class="ti ti-circle-check-filled text-success fs-5"></i>
+                            <span>داشبورد، شناسنامه کلاینت‌ها، QR لیبل و کنترل از راه دور</span>
+                            <span class="badge bg-label-success ms-auto">فاز ۱</span>
+                        </li>
+                        <li class="d-flex align-items-center gap-2 py-2 border-bottom">
+                            <i class="ti ti-circle-check-filled text-success fs-5"></i>
+                            <span>خزانه رمزها، ماتریس کاربران، لاگ ممیزی و دستیار AI</span>
+                            <span class="badge bg-label-success ms-auto">فاز ۱</span>
+                        </li>
+                        <li class="d-flex align-items-center gap-2 py-2">
+                            <i class="ti ti-loader-2 text-primary fs-5"></i>
+                            <span class="fw-semibold">@Title و سایر ماژول‌های عملیاتی</span>
+                            <span class="badge bg-label-primary ms-auto">فاز ۲</span>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Icon { get; set; } = "ti-layout-grid";
+    [Parameter, EditorRequired] public string Policy { get; set; } = "";
+    [Parameter] public int BoundFields { get; set; }
+}

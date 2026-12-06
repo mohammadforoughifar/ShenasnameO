@@ -1,0 +1,277 @@
+/* Shenasname custom Vuexy RTL overrides & component styles */
+body {
+    font-family: 'font-primary', 'IRANSansX', Tahoma, sans-serif !important;
+}
+
+.ltr, .font-monospace {
+    direction: ltr;
+    unicode-bidi: embed;
+}
+
+.cursor-pointer { cursor: pointer; }
+.shadow-xs { box-shadow: 0 1px 3px rgba(15, 23, 42, 0.07); }
+.hover-card:hover { background-color: #f8f9fa !important; transform: translateY(-2px); transition: all 0.2s ease; }
+.inline-count-pill {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 24px; height: 20px; padding: 0 7px; border-radius: 50px;
+    font-family: monospace; font-size: 0.74rem; font-weight: 700; line-height: 1; margin: 0 !important;
+}
+.inline-count-pill.pill-warn { background-color: #ff9f43; color: #ffffff; }
+.inline-count-pill.pill-dark { background-color: #1e293b; color: #ffffff; }
+
+/* Sidebar scroll */
+#layout-menu .sidebar-scrollable-list {
+    max-height: calc(100vh - 65px);
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+}
+#layout-menu .sidebar-scrollable-list::-webkit-scrollbar { width: 5px; }
+#layout-menu .sidebar-scrollable-list::-webkit-scrollbar-track { background: transparent; }
+#layout-menu .sidebar-scrollable-list::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, 0.25); border-radius: 8px; }
+
+/* Topbar date chip */
+.topbar-date-chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 50px;
+    padding: 4px 12px 4px 6px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    transition: all 0.2s ease;
+}
+.topbar-date-chip:hover { border-color: #6366f1; background: #f8fafc; transform: translateY(-1px); }
+.date-chip-icon {
+    width: 28px; height: 28px; border-radius: 50%; background: #eef2ff; color: #4f46e5;
+    display: flex; align-items: center; justify-content: center;
+}
+.date-chip-text { font-size: 0.78rem; font-weight: 700; color: #1e293b; white-space: nowrap; }
+
+.topbar-bell-btn {
+    width: 36px; height: 36px;
+    background: linear-gradient(135deg, #ff9f43 0%, #f97316 100%);
+    border: none; box-shadow: 0 2px 8px rgba(249, 115, 22, 0.32);
+    transition: transform 0.2s ease;
+}
+.topbar-bell-btn:hover { transform: scale(1.07); }
+
+.user-profile-pill {
+    background-color: #ffffff; border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); transition: all 0.15s ease;
+}
+.user-profile-pill:hover { border-color: #cbd5e1; background-color: #f8fafc; }
+
+.role-online-dot {
+    width: 7px; height: 7px; background-color: #22c55e; border-radius: 50%;
+    display: inline-block; box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.22);
+}
+
+.topbar-clock-chip {
+    font-family: Consolas, monospace; font-size: 0.8rem; font-weight: 700;
+    color: #475569; background: #f1f5f9; border-radius: 8px; padding: 5px 9px;
+    direction: ltr; display: inline-block; min-width: 70px; text-align: center;
+}
+
+/* Dashboard studio */
+.dash-studio-toolbar {
+    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;
+    padding: 12px 18px; display: flex; flex-wrap: wrap;
+    justify-content: space-between; align-items: center; gap: 12px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+}
+.dash-studio-badge {
+    width: 42px; height: 42px; border-radius: 12px;
+    background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+    color: #ffffff; display: flex; align-items: center; justify-content: center;
+}
+.dash-widget-card {
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+    border: 1px solid #eef0f4 !important;
+}
+.dash-widget-card:hover { box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06) !important; }
+.dash-mini-pill {
+    border-radius: 10px; padding: 8px 11px;
+    display: flex; justify-content: space-between; align-items: center;
+}
+.dash-spin { animation: dashSpin 1s linear infinite; }
+@keyframes dashSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* Score pills */
+.score-ring {
+    width: 38px; height: 38px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 0.75rem; border: 3px solid currentColor;
+}
+.online-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* Modal backdrop for Blazor-controlled modals */
+.shenasname-modal-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(2px); z-index: 1085;
+}
+.shenasname-modal {
+    position: fixed; inset: 0; z-index: 1090;
+    display: flex; align-items: center; justify-content: center; padding: 1rem;
+    overflow-y: auto;
+}
+
+/* Permission matrix */
+.perm-scroll { max-height: 520px; overflow-y: auto; }
+.perm-item {
+    border: 1px solid #e9edf3; border-radius: 10px; padding: 9px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: #fff; transition: background 0.12s ease;
+}
+.perm-item:hover { background: #f8fafc; }
+
+/* Copilot markdown-lite */
+.copilot-msg p { margin-bottom: 0.4rem; }
+.copilot-msg ul { padding-right: 1.1rem; margin-bottom: 0.4rem; }
+.copilot-msg code { direction: ltr; display: inline-block; background: #f1f5f9; padding: 0 4px; border-radius: 4px; }
+
+/* JSON diff viewer */
+.diff-box {
+    direction: ltr; text-align: left; font-family: Consolas, monospace;
+    font-size: 0.75rem; white-space: pre-wrap; word-break: break-all;
+    max-height: 300px; overflow-y: auto; border-radius: 8px; padding: 10px;
+}
+
+/* Vuexy form-switch RTL fix */
+.form-check.form-switch { padding-right: 2.5em; padding-left: 0; }
+.form-check.form-switch .form-check-input { margin-right: -2.5em; margin-left: 0; float: right; }
+
+@media (max-width: 767.98px) {
+    .topbar-date-chip .date-chip-text { display: none; }
+    .topbar-clock-chip { display: none; }
+}
+
+/* Persian reconnect dialog */
+#components-reconnect-modal::backdrop { background: rgba(15, 23, 42, 0.35); }
+
+/* ==================== Phase 2: IPAM Matrix ==================== */
+.ipam-grid {
+    display: grid; grid-template-columns: repeat(16, minmax(28px, 1fr));
+    gap: 5px; direction: ltr;
+}
+.ipam-header-cell {
+    font-size: 0.68rem; color: #8592a3; text-align: center; font-weight: 600;
+    padding-bottom: 2px; user-select: none;
+}
+.ip-cell {
+    position: relative; aspect-ratio: 1 / 1; min-height: 30px;
+    border-radius: 6px; border: 1px solid transparent;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.72rem; font-weight: 600; cursor: pointer;
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
+    padding: 0; line-height: 1;
+}
+.ip-cell:hover { transform: scale(1.16); z-index: 5; box-shadow: 0 4px 12px rgba(67,89,113,0.2); }
+.ip-cell.ip-selected { outline: 2px solid #2b2c40; outline-offset: 2px; z-index: 6; }
+.ip-free { background: #f1f3f8; color: #b4bcc8; }
+.ip-free:hover { background: #e6ebf5; color: #697a8d; }
+.ip-active { background: #28c76f; color: #fff; }
+.ip-offline { background: #ff9f43; color: #fff; }
+.ip-rogue { background: #ea5455; color: #fff; animation: ip-rogue-pulse 2s infinite; }
+.ip-gateway { background: #7367f0; color: #fff; }
+.ip-reserved { background: #00cfe8; color: #fff; }
+.ip-cell .ip-lock {
+    position: absolute; top: 1px; right: 2px; font-size: 8px; line-height: 1; opacity: 0.9;
+}
+@keyframes ip-rogue-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(234, 84, 85, 0.35); }
+    50% { box-shadow: 0 0 0 4px rgba(234, 84, 85, 0); }
+}
+@media (max-width: 991px) {
+    .ipam-grid { grid-template-columns: repeat(16, minmax(18px, 1fr)); gap: 3px; }
+    .ip-cell { font-size: 0.58rem; min-height: 20px; border-radius: 4px; }
+}
+
+/* ==================== Phase 2: Physical Switch Port Panel ==================== */
+.switch-chassis {
+    background: linear-gradient(180deg, #2f3645 0%, #222734 100%);
+    border-radius: 12px; padding: 18px 16px 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 8px 22px rgba(0,0,0,0.18);
+    direction: ltr;
+}
+.switch-chassis-top {
+    display: flex; justify-content: space-between; align-items: center;
+    color: #cbd5e1; font-size: 0.78rem; margin-bottom: 12px;
+}
+.switch-ports-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+    gap: 7px 5px;
+}
+.sw-port {
+    position: relative; border: 0; background: #161a23; border-radius: 4px;
+    height: 32px; cursor: pointer; padding: 0;
+    box-shadow: inset 0 0 0 1px #3b4354;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    transition: transform 0.1s ease;
+}
+.sw-port::before {
+    content: ''; position: absolute; top: 5px; left: 5px; right: 5px; bottom: 9px;
+    border: 1px solid #4b5568; border-radius: 2px;
+    clip-path: polygon(0 0, 100% 0, 100% 70%, 75% 70%, 75% 100%, 25% 100%, 25% 70%, 0 70%);
+    background: #0d1017;
+}
+.sw-port.sw-fiber { width: 100%; }
+.sw-port.sw-fiber::before { clip-path: none; border-radius: 1px; border-color: #818cf8; background: linear-gradient(90deg, #1e1b4b 45%, #312e81 45%, #312e81 55%, #1e1b4b 55%); }
+.sw-port:hover { transform: translateY(-2px); box-shadow: inset 0 0 0 1px #7367f0, 0 0 8px rgba(115,103,240,0.45); }
+.sw-port .sw-led {
+    position: absolute; top: -4px; left: 50%; transform: translateX(-50%);
+    width: 6px; height: 4px; border-radius: 1px; background: #4b5563;
+}
+.sw-port.sw-up .sw-led { background: #22c55e; box-shadow: 0 0 5px #22c55e; }
+.sw-port.sw-down .sw-led { background: #64748b; }
+.sw-port.sw-uplink { box-shadow: inset 0 0 0 1.5px #a78bfa; }
+.sw-port .sw-num { position: relative; z-index: 1; font-size: 8px; color: #94a3b8; margin-bottom: 1px; }
+.sw-port.sw-selected { box-shadow: inset 0 0 0 2px #fbbf24, 0 0 10px rgba(251,191,36,0.5); }
+.poe-dot { position: absolute; top: 1px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: #fbbf24; }
+
+/* ==================== Phase 2: Topology & Interactive Map ==================== */
+.topology-canvas {
+    width: 100%; height: 620px; border-radius: 12px;
+    background-color: #fbfcfe;
+    background-image: radial-gradient(#dfe4ee 1px, transparent 1px);
+    background-size: 18px 18px;
+    border: 1px solid #e6eaf2; overflow: hidden;
+}
+.topology-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.78rem; color: #5e6e82; }
+.legend-line { display: inline-block; width: 22px; height: 3px; vertical-align: middle; border-radius: 2px; margin-inline-end: 4px; }
+.legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; margin-inline-end: 4px; }
+
+.factory-map-canvas {
+    position: relative; width: 100%; height: 600px; border-radius: 14px;
+    border: 2px solid #dfe4ee; overflow: hidden;
+    background-color: #f8fafc;
+    background-image: linear-gradient(#e9eef6 1px, transparent 1px), linear-gradient(90deg, #e9eef6 1px, transparent 1px);
+    background-size: 24px 24px;
+    touch-action: none; user-select: none;
+}
+.map-node {
+    position: absolute; transform: translate(-50%, -50%);
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    cursor: pointer; z-index: 3; padding: 4px; border-radius: 10px;
+    transition: box-shadow 0.12s ease;
+}
+.map-node[data-editable="true"] { cursor: grab; }
+.map-node[data-editable="true"]:active { cursor: grabbing; }
+.map-node:hover, .map-node.map-selected { background: rgba(115, 103, 240, 0.1); box-shadow: 0 0 0 1.5px rgba(115,103,240,0.5); z-index: 8; }
+.map-node-icon {
+    width: 34px; height: 34px; border-radius: 50%; background: #fff;
+    display: flex; align-items: center; justify-content: center;
+    border: 2.5px solid var(--node-color, #28c76f);
+    box-shadow: 0 3px 10px rgba(0,0,0,0.12); color: var(--node-color, #28c76f); font-size: 16px;
+}
+.map-node-label {
+    font-size: 0.66rem; font-weight: 600; color: #384551; background: rgba(255,255,255,0.92);
+    padding: 1px 6px; border-radius: 5px; white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis;
+}
+.signal-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; direction: ltr; }
+.signal-bars span { width: 4px; border-radius: 1px; background: #e2e8f0; }
+.signal-bars span.on-good { background: #28c76f; }
+.signal-bars span.on-mid { background: #ff9f43; }
+.signal-bars span.on-bad { background: #ea5455; }
+.btn-xs { padding: 0.18rem 0.5rem; font-size: 0.72rem; line-height: 1.4; border-radius: 0.3rem; }
+.ltr { direction: ltr; unicode-bidi: embed; }
+.ltr-cell { direction: ltr; text-align: left; }
+
+/* Phase 2 Group 2: subtle spinner for sync/poll actions */
+.spin { display: inline-block; animation: shenasname-spin 0.9s linear infinite; }
+@keyframes shenasname-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
